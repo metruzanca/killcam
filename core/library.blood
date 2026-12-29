@@ -1,0 +1,496 @@
+namespace killcam.core
+
+pub const CLIP_SCHEMA_VERSION: i64 = 1
+
+@derive(std.Json)
+pub struct VersionInfo {
+    pub file: str = ""
+    pub created_at: str = ""
+    pub kind: str = ""
+    pub duration: f64 = 0.0
+    pub width: i64 = 0
+    pub height: i64 = 0
+    pub tracks: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct ShareRecord {
+    pub preset: str = ""
+    pub path: str = ""
+    pub url: str = ""
+    pub status: str = ""
+    pub error: str = ""
+    pub source_file: str = ""
+    pub source_size: i64 = 0
+    pub source_mtime: i64 = 0
+    pub uploaded_at: str = ""
+}
+
+@derive(std.Json)
+pub struct ClipMeta {
+    pub schema_version: i64 = 0
+    pub id: str = ""
+    pub created_at: str = ""
+    pub active_file: str = ""
+    pub title: str = ""
+    pub game: str = ""
+    pub tags: Vec<str> = []
+    pub duration: f64 = 0.0
+    pub width: i64 = 0
+    pub height: i64 = 0
+    pub tracks: Vec<str> = []
+    pub versions: Vec<VersionInfo> = []
+    pub shares: Map<str, ShareRecord> = Map.new<str, ShareRecord>()
+}
+
+@derive(std.Json)
+pub struct ClipView {
+    pub schema_version: i64 = 0
+    pub id: str = ""
+    pub created_at: str = ""
+    pub active_file: str = ""
+    pub title: str = ""
+    pub game: str = ""
+    pub tags: Vec<str> = []
+    pub duration: f64 = 0.0
+    pub width: i64 = 0
+    pub height: i64 = 0
+    pub tracks: Vec<str> = []
+    pub versions: Vec<VersionInfo> = []
+    pub shares: Map<str, ShareRecord> = Map.new<str, ShareRecord>()
+    pub active_path: str = ""
+    pub thumb_path: str = ""
+}
+
+pub fn clip_view_of(move meta: ClipMeta, active_path: str) -> ClipView {
+    ClipView {
+        schema_version: meta.schema_version
+        id: meta.id
+        created_at: meta.created_at
+        active_file: meta.active_file
+        title: meta.title
+        game: meta.game
+        tags: meta.tags
+        duration: meta.duration
+        width: meta.width
+        height: meta.height
+        tracks: meta.tracks
+        versions: meta.versions
+        shares: meta.shares
+        active_path: active_path.clone()
+        thumb_path: ""
+    }
+}
+
+pub fn normalize_tags(tags: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new<str>()
+    for raw in tags {
+        let tag = raw.trim()
+        if tag.is_empty() {
+            continue
+        }
+        if seen.insert(std.text.lower(tag)) {
+            out.push(tag.clone())
+        }
+    }
+    out
+}
+
+pub fn normalize_meta(move meta: ClipMeta) -> ClipMeta {
+    meta.title = meta.title.trim().clone()
+    meta.game = meta.game.trim().clone()
+    meta.tags = normalize_tags(meta.tags)
+    meta
+}
+
+pub fn slugify(text: str) -> str {
+    let trimmed = text.trim()
+    if trimmed.is_empty() {
+        return ""
+    }
+    let out = ""
+    let pending_dash = false
+    let i: u64 = 0
+    while i < trimmed.len() {
+        let b = trimmed.byte(i)
+        let alnum = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+        if alnum {
+            if pending_dash && !out.is_empty() {
+                out.push_byte('-')
+            }
+            pending_dash = false
+            out.push_byte(b)
+        } else {
+            pending_dash = true
+        }
+        i += 1
+    }
+    if out.len() > 48 {
+        let cut = out[0..48].clone()
+        let end = cut.len()
+        while end > 0 && cut.byte(end - 1) == '-' {
+            end -= 1
+        }
+        return cut[0..end].clone()
+    }
+    out
+}
+
+pub fn unique_stem(clips_dir: str, base: str) -> str needs { std.sys.Fs } {
+    let stem = base.clone()
+    let n: i64 = 2
+    loop {
+        let mp4 = std.path.join(clips_dir, "$stem.mp4")
+        let json = std.path.join(clips_dir, "$stem.json")
+        let exists = (std.sys.Fs.exists(mp4) ?? false) || (std.sys.Fs.exists(json) ?? false)
+        if !exists {
+            return stem
+        }
+        stem = "${base}_${n}"
+        n += 1
+    }
+}
+
+// Builds Outtakes_YYYY-MM-DD_HH-MM-SS[_Game] and makes it unique in dir.
+pub fn new_clip_stem(clips_dir: str, now: std.time.DateTime, game: str) -> str needs { std.sys.Fs } {
+    let base = "Outtakes_${std.time.format_civil(now, "%Y-%m-%d_%H-%M-%S")}"
+    let slug = slugify(game)
+    if !slug.is_empty() {
+        base.push("_$slug")
+    }
+    unique_stem(clips_dir, base)
+}
+
+pub fn sidecar_path(clips_dir: str, id: str) -> str {
+    std.path.join(clips_dir, "$id.json")
+}
+
+pub fn active_path(clips_dir: str, meta: ClipMeta) -> str {
+    std.path.join(clips_dir, meta.active_file)
+}
+
+pub fn shares_dir(clips_dir: str, id: str) -> str {
+    std.path.join(std.path.join(clips_dir, "shares"), id)
+}
+
+pub fn share_copy_path(clips_dir: str, id: str, preset: str) -> str {
+    std.path.join(shares_dir(clips_dir, id), "$preset.mp4")
+}
+
+pub fn file_stem(name: str) -> str {
+    let base: str = match std.path.file_name_view_in(std.path.host_flavor(), name) {
+        .Some(v) => "$v"
+        .None => name.clone()
+    }
+    let ext: str = match std.path.extension_view_in(std.path.host_flavor(), base) {
+        .Some(e) => "$e"
+        .None => ""
+    }
+    if ext.is_empty() || ext.len() + 1 > base.len() {
+        return base.clone()
+    }
+    base[0..base.len() - ext.len() - 1].clone()
+}
+
+pub fn hex8(bytes: [u8]) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < bytes.len() && i < 4 {
+        let b = bytes[i]
+        let hi = b >> 4
+        let lo = b & 15
+        out.push_byte(if hi < 10 { 48 + hi } else { 87 + hi })
+        out.push_byte(if lo < 10 { 48 + lo } else { 87 + lo })
+        i += 1
+    }
+    out
+}
+
+pub fn thumb_path(cache_dir: str, active_file: str) -> str {
+    let sum = std.crypto.sha1(std.bytes.of_str(active_file))
+    let name = file_stem(active_file)
+    let hash = hex8(sum)
+    std.path.join(std.path.join(cache_dir, "thumbs"), "${name}_${hash}.jpg")
+}
+
+pub fn format_io(e: std.sys.IoError) -> str {
+    "$e"
+}
+
+// Writes a sidecar atomically.
+pub fn write_meta(clips_dir: str, meta: ClipMeta) -> Result<(), str> needs { std.sys.Fs } {
+    let clean = normalize_meta(meta.clone())
+    if clean.id.is_empty() {
+        return .Err("clip id is required")
+    }
+    if clean.active_file.is_empty() {
+        return .Err("active file is required")
+    }
+    let final_meta = clean.clone()
+    if final_meta.schema_version == 0 {
+        final_meta.schema_version = CLIP_SCHEMA_VERSION
+    }
+    try { std.sys.Fs.make_dir_all(clips_dir)? } catch { e => return .Err(format_io(e)) }
+    let text = std.json.encode_pretty(final_meta)
+    let bytes = std.bytes.Bytes.with_capacity(text.len() + 1)
+    bytes.push_str(text)
+    bytes.push_byte('\n')
+    try { std.sys.Fs.write_atomic(sidecar_path(clips_dir, clean.id), bytes.view_of())? } catch { e => return .Err(format_io(e)) }
+    .Ok(())
+}
+
+pub fn read_meta(path: str) -> Result<ClipMeta, str> needs { std.sys.Fs } {
+    let text = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => return .Err("cannot read sidecar"),
+        std.Malformed { .. } => return .Err("sidecar is not valid UTF-8"),
+    }
+    let decoded = try { std.json.decode<ClipMeta>(text)? } catch { e => return .Err("$e") }
+    let meta = normalize_meta(decoded)
+    if meta.id.is_empty() {
+        return .Err("sidecar has no id")
+    }
+    .Ok(meta)
+}
+
+pub fn load_clip(clips_dir: str, id: str) -> Result<ClipMeta, str> needs { std.sys.Fs } {
+    let meta = read_meta(sidecar_path(clips_dir, id))?
+    let path = active_path(clips_dir, meta.clone())
+    let exists = try { std.sys.Fs.exists(path)? } catch { e => return .Err(format_io(e)) }
+    if !exists {
+        return .Err("active clip file ${meta.active_file} is missing")
+    }
+    .Ok(meta)
+}
+
+pub fn list_clips(clips_dir: str) -> Result<Vec<ClipMeta>, str> needs { std.sys.Fs } {
+    let out: Vec<ClipMeta> = []
+    let dir_exists = try { std.sys.Fs.exists(clips_dir)? } catch { e => return .Err(format_io(e)) }
+    if !dir_exists {
+        return .Ok(out)
+    }
+    let entries = try { std.sys.Fs.list(clips_dir)? } catch { e => return .Err(format_io(e)) }
+    for entry in entries {
+        let name = entry.name
+        if name.starts_with(".") || !name.ends_with(".json") {
+            continue
+        }
+        if entry.kind is .Dir {
+            continue
+        }
+        let meta = match read_meta(std.path.join(clips_dir, name)) {
+            .Ok(m) => m
+            .Err(_) => continue
+        }
+        let active = active_path(clips_dir, meta.clone())
+        if std.sys.Fs.exists(active) ?? false {
+            out.push(meta)
+        }
+    }
+    let n = out.len()
+    let i: u64 = 0
+    while i < n {
+        let best = i
+        let j = i + 1
+        while j < n {
+            if out[j].created_at > out[best].created_at {
+                best = j
+            }
+            j += 1
+        }
+        if best != i {
+            std.Vec.swap(mut out, i, best)
+        }
+        i += 1
+    }
+    .Ok(out)
+}
+
+pub fn make_view(clips_dir: str, cache_dir: str, meta: ClipMeta) -> ClipView needs { std.sys.Fs } {
+    let active = active_path(clips_dir, meta.clone())
+    let view = clip_view_of(meta.clone(), active)
+    let rebuilt = Map.new<str, ShareRecord>()
+    let entries = view.shares.entries()
+    for pair in move entries {
+        let key = pair.0
+        let rec = pair.1
+        if !rec.path.is_empty() && !rec.path.starts_with("/") {
+            rec.path = std.path.join(clips_dir, rec.path)
+        }
+        rebuilt.insert(key, rec)
+    }
+    view.shares = rebuilt
+    let thumb = thumb_path(cache_dir, view.active_file)
+    if std.sys.Fs.exists(thumb) ?? false {
+        view.thumb_path = thumb
+    }
+    view
+}
+
+pub fn clip_view_for(clips_dir: str, cache_dir: str, meta: ClipMeta) -> ClipView needs { std.sys.Fs } {
+    make_view(clips_dir, cache_dir, meta)
+}
+
+pub fn list_clip_views(clips_dir: str, cache_dir: str) -> Result<Vec<ClipView>, str> needs { std.sys.Fs } {
+    let clips = list_clips(clips_dir)?
+    let out: Vec<ClipView> = []
+    for meta in clips {
+        out.push(make_view(clips_dir, cache_dir, meta))
+    }
+    .Ok(out)
+}
+
+// Next _vN.mp4 filename for a derived version.
+pub fn next_version_file(clips_dir: str, id: str) -> str needs { std.sys.Fs } {
+    let n: i64 = 2
+    loop {
+        let name = "${id}_v${n}.mp4"
+        if !(std.sys.Fs.exists(std.path.join(clips_dir, name)) ?? false) {
+            return name
+        }
+        n += 1
+    }
+}
+
+pub fn add_version(clips_dir: str, move meta: ClipMeta, file: str, kind: str, now: std.time.Timestamp, info: MediaInfo) -> Result<ClipMeta, str> needs { std.sys.Fs } {
+    meta.versions.push(VersionInfo {
+        file: file.clone()
+        created_at: format_utc(now)
+        kind: kind.clone()
+        duration: info.duration
+        width: info.width
+        height: info.height
+        tracks: info.tracks.clone()
+    })
+    meta.active_file = file.clone()
+    meta.duration = info.duration
+    meta.width = info.width
+    meta.height = info.height
+    meta.tracks = info.tracks.clone()
+    match write_meta(clips_dir, meta.clone()) {
+        .Ok => .Ok(meta)
+        .Err(e) => .Err(e)
+    }
+}
+
+pub fn restore_version(clips_dir: str, move meta: ClipMeta, file: str) -> Result<ClipMeta, str> needs { std.sys.Fs } {
+    let found: Option<VersionInfo> = .None
+    for v in meta.versions {
+        if v.file == file {
+            found = .Some(v.clone())
+            break
+        }
+    }
+    let .Some(version) = found else { return .Err("version \"$file\" not found") }
+    if !(try { std.sys.Fs.exists(std.path.join(clips_dir, version.file))? } catch { e => return .Err(format_io(e)) }) {
+        return .Err("version file ${version.file} is missing")
+    }
+    meta.active_file = version.file
+    meta.duration = version.duration
+    meta.width = version.width
+    meta.height = version.height
+    meta.tracks = version.tracks
+    match write_meta(clips_dir, meta.clone()) {
+        .Ok => .Ok(meta)
+        .Err(e) => .Err(e)
+    }
+}
+
+pub fn update_meta(clips_dir: str, meta: ClipMeta) -> Result<(), str> needs { std.sys.Fs } {
+    write_meta(clips_dir, meta)
+}
+
+pub fn delete_clip_chain(clips_dir: str, cache_dir: str, id: str) -> Result<(), str> needs { std.sys.Fs } {
+    match read_meta(sidecar_path(clips_dir, id)) {
+        .Ok(meta) => {
+            for v in meta.versions {
+                let _ = try { std.sys.Fs.remove(std.path.join(clips_dir, v.file))?; true } catch { _ => false }
+                let _ = try { std.sys.Fs.remove(thumb_path(cache_dir, v.file))?; true } catch { _ => false }
+            }
+            let _ = try { std.sys.Fs.remove(thumb_path(cache_dir, meta.active_file))?; true } catch { _ => false }
+        }
+        .Err(_) => ()
+    }
+    let _ = try { std.sys.Fs.remove_tree(shares_dir(clips_dir, id))?; true } catch { _ => false }
+    let removed = try { std.sys.Fs.remove(sidecar_path(clips_dir, id))?; true } catch { std.sys.IoError { .. } => false }
+    let _ = removed
+    .Ok(())
+}
+
+pub fn current_source_signature(clips_dir: str, meta: ClipMeta) -> Result<(i64, i64), str> needs { std.sys.Fs } {
+    let st = try { std.sys.Fs.stat(active_path(clips_dir, meta))? } catch { e => return .Err(format_io(e)) }
+    .Ok((st.len.to_i64(), st.modified.ns))
+}
+
+pub fn has_current_share(clips_dir: str, meta: ClipMeta, rec: ShareRecord) -> bool needs { std.sys.Fs } {
+    if rec.status != "done" || rec.path.is_empty() || rec.source_file != meta.active_file {
+        return false
+    }
+    let sig = match current_source_signature(clips_dir, meta.clone()) {
+        .Ok(v) => v
+        .Err(_) => return false
+    }
+    if rec.source_size != sig.0 || rec.source_mtime != sig.1 {
+        return false
+    }
+    std.sys.Fs.exists(std.path.join(clips_dir, rec.path)) ?? false
+}
+
+// Replaces a share record in the clip sidecar.
+pub fn set_share(clips_dir: str, move meta: ClipMeta, preset: str, rec: ShareRecord) -> Result<ClipMeta, str> needs { std.sys.Fs } {
+    meta.shares.insert(preset.clone(), rec.clone())
+    match write_meta(clips_dir, meta.clone()) {
+        .Ok => .Ok(meta)
+        .Err(e) => .Err(e)
+    }
+}
+
+test "normalizes tags and slugs" {
+    assert normalize_tags(["  a ", "A", "b", ""]) == ["a", "b"]
+    assert slugify("  Overwatch 2! ") == "Overwatch-2"
+    assert slugify("!!!") == ""
+}
+
+test "sidecars round trip and list newest first" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("killcam-lib")?
+        let dir = std.r#test.TempDir.path(tmp)
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let meta = ClipMeta {
+            schema_version: 1
+            id: "Outtakes_test"
+            created_at: "2026-12-17T01:00:00Z"
+            active_file: "Outtakes_test.mp4"
+            title: " Test "
+            game: "Game"
+            duration: 2.0
+            width: 320
+            height: 180
+            tracks: ["Mix"]
+            versions: [VersionInfo { file: "Outtakes_test.mp4", kind: "original", duration: 2.0, width: 320, height: 180, tracks: ["Mix"] }]
+        }
+        std.sys.write_text(std.path.join(dir, "Outtakes_test.mp4"), "x")?
+        match write_meta(dir, meta.clone()) {
+            .Ok => ()
+            .Err(e) => { dbg(e); assert false }
+        }
+        let loaded = match load_clip(dir, "Outtakes_test") {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; ClipMeta {} }
+        }
+        assert loaded.title == "Test"
+        let views = match list_clip_views(dir, dir) {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; let empty: Vec<ClipView> = Vec.new(); empty }
+        }
+        assert views.len() == 1 && views[0].active_path.ends_with("Outtakes_test.mp4")
+        assert thumb_path("/cache", "Outtakes_test.mp4").contains("thumbs/Outtakes_test_")
+        match delete_clip_chain(dir, dir, "Outtakes_test") {
+            .Ok => ()
+            .Err(e) => { dbg(e); assert false }
+        }
+        assert !(std.sys.Fs.exists(std.path.join(dir, "Outtakes_test.mp4")) ?? true)
+    }
+}

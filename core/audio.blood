@@ -1,0 +1,139 @@
+namespace killcam.core
+
+const DISCORD_VOICE_APP: str = "WEBRTC VoiceEngine"
+
+@derive(std.Eq, std.Show)
+pub struct TrackSpec {
+    pub name: str
+    pub arg: str
+}
+
+// Returns the source tracks configured in gsr_args order.
+pub fn build_audio_tracks(cfg: AudioConfig) -> Vec<TrackSpec> {
+    let tracks: Vec<TrackSpec> = []
+    if cfg.mic_enabled {
+        let device = cfg.mic_device.trim()
+        let arg = if device.is_empty() {
+            "name:Mic|default_input".clone()
+        } else {
+            let d = device.clone()
+            if d.starts_with("device:") {
+                d = d["device:".len()..d.len()].clone()
+            }
+            "name:Mic|device:$d"
+        }
+        tracks.push(TrackSpec { name: "Mic", arg })
+    }
+    if cfg.game_enabled {
+        let parts = "name:Game".clone()
+        let exclusions = normalize_names(cfg.exclusions)
+        if exclusions.is_empty() {
+            exclusions.push("__killcam_no_such_application__")
+        }
+        for name in exclusions {
+            parts.push("|app-inverse:$name")
+        }
+        tracks.push(TrackSpec { name: "Game", arg: parts })
+    }
+    if cfg.discord_enabled {
+        let parts = "name:Discord".clone()
+        let primary = sanitize_app_name(cfg.discord_app)
+        if primary.is_empty() {
+            primary = "discord"
+        }
+        parts.push("|app:$primary")
+        if std.text.lower(primary) != std.text.lower(DISCORD_VOICE_APP) {
+            parts.push("|app:$DISCORD_VOICE_APP")
+        }
+        tracks.push(TrackSpec { name: "Discord", arg: parts })
+    }
+    for extra in cfg.extra_tracks {
+        let name = extra.name.trim()
+        let app = sanitize_app_name(extra.app)
+        if name.is_empty() || app.is_empty() {
+            continue
+        }
+        let safe_name = name.replace("|", " ")
+        tracks.push(TrackSpec { name: safe_name.clone(), arg: "name:$safe_name|app:$app" })
+    }
+    tracks
+}
+
+pub fn build_audio_args(cfg: AudioConfig) -> Vec<str> {
+    let args: Vec<str> = []
+    for track in build_audio_tracks(cfg) {
+        args.push("-a")
+        args.push(track.arg.clone())
+    }
+    args
+}
+
+pub fn track_names(cfg: AudioConfig) -> Vec<str> {
+    let out: Vec<str> = []
+    for track in build_audio_tracks(cfg) {
+        out.push(track.name.clone())
+    }
+    out
+}
+
+// Parses "Name=app; Name2=app2" from Settings.
+pub fn parse_extra_tracks_inline(text: str) -> Result<Vec<ExtraTrack>, str> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() {
+        return .Ok(Vec.new())
+    }
+    let out: Vec<ExtraTrack> = []
+    for raw in trimmed.split(";") {
+        let part = raw.trim()
+        if part.is_empty() {
+            continue
+        }
+        let pair = try { std.text.split_once(part, "=")? } catch { std.NotFound { .. } => return .Err("extra track \"$part\" must be Name=app") }
+        let name = pair.before.trim()
+        let app = sanitize_app_name(pair.after)
+        if name.is_empty() || app.is_empty() {
+            return .Err("extra track \"$part\" must be Name=app")
+        }
+        out.push(ExtraTrack { name: name.clone(), app })
+    }
+    .Ok(out)
+}
+
+pub fn format_extra_tracks_inline(tracks: [ExtraTrack]) -> str {
+    let out = ""
+    for track in tracks {
+        let name = track.name.trim()
+        let app = sanitize_app_name(track.app)
+        if name.is_empty() || app.is_empty() {
+            continue
+        }
+        if !out.is_empty() {
+            out.push("; ")
+        }
+        out.push("$name=$app")
+    }
+    out
+}
+
+test "builds default tracks" {
+    let cfg = AudioConfig {}
+    assert track_names(cfg) == ["Mic", "Game", "Discord"]
+    let tracks = build_audio_tracks(cfg)
+    assert tracks[0].arg == "name:Mic|default_input"
+    assert tracks[1].arg.contains("name:Game|app-inverse:discord")
+    assert tracks[2].arg == "name:Discord|app:discord|app:WEBRTC VoiceEngine"
+}
+
+test "discord track aliases voice stream once" {
+    let cfg = AudioConfig { discord_app: "vesktop" }
+    assert build_audio_tracks(cfg)[2].arg == "name:Discord|app:vesktop|app:WEBRTC VoiceEngine"
+    let cfg2 = AudioConfig { discord_app: "webrtc voiceengine" }
+    assert build_audio_tracks(cfg2)[2].arg == "name:Discord|app:webrtc voiceengine"
+}
+
+test "parses extra tracks" {
+    let tracks = match parse_extra_tracks_inline("Music=spotify; Chat=app:discord") { .Ok(v) => v, .Err(_) => Vec.new() }
+    assert tracks.len() == 2 && tracks[0].name == "Music" && tracks[1].app == "discord"
+    assert parse_extra_tracks_inline("broken").is_err()
+    assert format_extra_tracks_inline(tracks) == "Music=spotify; Chat=discord"
+}

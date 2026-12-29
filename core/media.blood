@@ -1,0 +1,537 @@
+namespace killcam.core
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct MediaInfo {
+    pub duration: f64 = 0.0
+    pub width: i64 = 0
+    pub height: i64 = 0
+    pub audio_streams: i64 = 0
+    pub tracks: Vec<str> = []
+}
+
+@derive(std.Json)
+struct FfprobeOutput {
+    format: FfprobeFormat = FfprobeFormat {}
+    streams: Vec<FfprobeStream> = []
+}
+
+@derive(std.Json)
+struct FfprobeFormat {
+    duration: str = ""
+}
+
+@derive(std.Json)
+struct FfprobeStream {
+    codec_type: str = ""
+    width: i64 = 0
+    height: i64 = 0
+    duration: str = ""
+    tags: Map<str, str> = Map.new<str, str>()
+}
+
+pub fn summarize_stderr(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.len() > 1200 {
+        let at = trimmed.floor_char_boundary(trimmed.len() - 1200)
+        return trimmed[at..trimmed.len()].clone()
+    }
+    trimmed.clone()
+}
+
+pub fn build_command(program: str, args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    for a in args {
+        std.sys.arg(mut cmd, a)
+    }
+    cmd
+}
+
+pub fn exit_ok(status: std.sys.Exit) -> bool {
+    match status {
+        .Code { code } => code == 0
+        _ => false
+    }
+}
+
+pub fn exit_text(status: std.sys.Exit) -> str {
+    match status {
+        .Code { code } => "exit $code"
+        .Signal { number } => "signal $number"
+        .Unknown => "unknown status"
+    }
+}
+
+pub fn run_command(program: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Process.run_status(build_command(program, args))?
+}
+
+fn tag_value(tags: Map<str, str>, key: str) -> str {
+    match tags.get_view(key) {
+        .Some(v) => v.trim().clone()
+        .None => ""
+    }
+}
+
+pub fn parse_probe_json(raw: str) -> Result<MediaInfo, str> {
+    let decoded = try { std.json.decode<FfprobeOutput>(raw)? } catch { e => return .Err("decode ffprobe output: $e") }
+    let info = MediaInfo {}
+    let format_dur: Option<f64> = try { Option.Some(std.num.parse_f64(decoded.format.duration)?) } catch { _ => Option.None }
+    if format_dur is .Some(d) {
+        info.duration = d
+    }
+    for stream in decoded.streams {
+        if info.duration == 0.0 {
+            let stream_dur: Option<f64> = try { Option.Some(std.num.parse_f64(stream.duration)?) } catch { _ => Option.None }
+            if stream_dur is .Some(d) {
+                info.duration = d
+            }
+        }
+        if stream.codec_type == "video" {
+            if info.width == 0 {
+                info.width = stream.width
+                info.height = stream.height
+            }
+        } else if stream.codec_type == "audio" {
+            info.audio_streams += 1
+            let title = tag_value(stream.tags.clone(), "title")
+            if title.is_empty() {
+                let handler = tag_value(stream.tags.clone(), "handler_name")
+                if !handler.is_empty() && handler != "SoundHandler" {
+                    title = handler
+                }
+            }
+            if title.is_empty() {
+                title = tag_value(stream.tags.clone(), "name")
+            }
+            if title.is_empty() {
+                title = "Audio ${info.audio_streams}"
+            }
+            info.tracks.push(title)
+        }
+    }
+    .Ok(info)
+}
+
+pub fn probe_media(path: str) -> Result<MediaInfo, str> needs { std.sys.Process } {
+    let args = ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", path.clone()]
+    let out = try { run_command("ffprobe", vec_from(args))? } catch { e => return .Err("ffprobe: $e") }
+    if !exit_ok(out.status) {
+        return .Err("ffprobe $path: ${exit_text(out.status)}: ${summarize_stderr(out.stderr)}")
+    }
+    parse_probe_json(out.stdout)
+}
+
+
+pub fn fs_error(kind: std.sys.IoKind, path: str) -> str {
+    format_io(std.sys.IoError { kind, path: path.clone() })
+}
+
+pub fn rename_file(from: str, to: str) -> Result<(), str> needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.rename(from, to)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, path } => .Err(fs_error(kind, path))
+    }
+}
+
+pub fn remove_quiet(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn run_ffmpeg_fallback(primary: Vec<str>, fallback: Vec<str>) -> Result<(), str> needs { std.sys.Process } {
+    match run_ffmpeg(primary) {
+        .Ok => .Ok(())
+        .Err(first) => match run_ffmpeg(fallback) {
+            .Ok => .Ok(())
+            .Err(second) => .Err("$first; fallback also failed: $second")
+        }
+    }
+}
+
+pub fn vec_from(items: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        out.push(item.clone())
+    }
+    out
+}
+
+pub fn run_ffmpeg(args: Vec<str>) -> Result<(), str> needs { std.sys.Process } {
+    let out = try { run_command("ffmpeg", args)? } catch { e => return .Err("ffmpeg: $e") }
+    if !exit_ok(out.status) {
+        return .Err("ffmpeg: ${exit_text(out.status)}: ${summarize_stderr(out.stderr)}")
+    }
+    .Ok(())
+}
+
+pub fn audio_title_args(index: i64, title: str) -> Vec<str> {
+    let key = "-metadata:s:a:${index}"
+    vec_from([key.clone(), "title=$title", key, "handler_name=$title"])
+}
+
+pub fn build_mix_filter(count: i64) -> str {
+    let filter = ""
+    let i: i64 = 0
+    while i < count {
+        filter.push("[0:a:${i}]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a${i}];")
+        i += 1
+    }
+    i = 0
+    while i < count {
+        filter.push("[a${i}]")
+        i += 1
+    }
+    filter.push("amix=inputs=${count}:normalize=1:dropout_transition=0[mix]")
+    filter
+}
+
+pub fn build_finalize_args(src: str, tmp: str, info: MediaInfo, source_names: [str], trim_seconds: f64, nvenc: bool) -> Vec<str> {
+    let trim = trim_seconds > 0.0 && info.duration > trim_seconds + 0.25
+    let start = if trim && info.duration > trim_seconds { info.duration - trim_seconds } else { 0.0 }
+    let n = info.audio_streams
+    let names: Vec<str> = []
+    let i: i64 = 0
+    while i < n {
+        let idx = i.to_u64()
+        let from_cfg = if idx < source_names.len() { source_names[idx].clone() } else { "" }
+        let from_info = if idx < info.tracks.len() { info.tracks[idx].clone() } else { "" }
+        if !from_cfg.is_empty() {
+            names.push(from_cfg)
+        } else if !from_info.is_empty() {
+            names.push(from_info)
+        } else {
+            names.push("Source ${i + 1}")
+        }
+        i += 1
+    }
+    let args: Vec<str> = vec_from(["-hide_banner", "-loglevel", "error"])
+    if trim {
+        args.push("-ss")
+        args.push("${std.text.fmt_f64_fixed(start, 3)}")
+        args.push("-i")
+        args.push(src.clone())
+        args.push("-t")
+        args.push("${std.text.fmt_f64_fixed(trim_seconds, 3)}")
+        if n > 0 {
+            args.push("-filter_complex")
+            args.push(build_mix_filter(n))
+            args.push("-map")
+            args.push("0:v:0?")
+            args.push("-map")
+            args.push("[mix]")
+            args.push("-map")
+            args.push("0:a?")
+            args.push("-c:a:0")
+            args.push("aac")
+            args.push("-b:a:0")
+            args.push("192k")
+            for a in move audio_title_args(0, "Mix") { args.push(a) }
+            i = 1
+            while i <= n {
+                args.push("-c:a:${i}")
+                args.push("aac")
+                args.push("-b:a:${i}")
+                args.push("192k")
+                for a in move audio_title_args(i, names[(i - 1).to_u64()]) { args.push(a) }
+                i += 1
+            }
+        } else {
+            for a in move vec_from(["-map", "0:v:0?", "-map", "0:a?"]) { args.push(a) }
+        }
+        if nvenc {
+            for a in move vec_from(["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "18", "-b:v", "0"]) { args.push(a) }
+        } else {
+            for a in move vec_from(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]) { args.push(a) }
+        }
+        for a in move vec_from(["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y"]) { args.push(a) }
+        args.push(tmp.clone())
+        return args
+    }
+    if n == 0 {
+        let copy_args = vec_from(["-hide_banner", "-loglevel", "error", "-i", src.clone(), "-map", "0:v:0?", "-map", "0:a?", "-c", "copy", "-movflags", "+faststart", "-y"])
+        for a in move copy_args { args.push(a) }
+        args.push(tmp.clone())
+        return args
+    }
+    args.push("-i")
+    args.push(src.clone())
+    args.push("-filter_complex")
+    args.push(build_mix_filter(n))
+    for a in move vec_from(["-map", "0:v:0?", "-map", "[mix]", "-map", "0:a?", "-c:v", "copy", "-c:a:0", "aac", "-b:a:0", "192k"]) { args.push(a) }
+    for a in move audio_title_args(0, "Mix") { args.push(a) }
+    i = 1
+    while i <= n {
+        args.push("-c:a:${i}")
+        args.push("copy")
+        for a in move audio_title_args(i, names[(i - 1).to_u64()]) { args.push(a) }
+        i += 1
+    }
+    for a in move vec_from(["-movflags", "+faststart", "-y"]) { args.push(a) }
+    args.push(tmp.clone())
+    args
+}
+
+// Waits until size and mtime stop changing and ffprobe reports a positive duration.
+pub fn wait_for_finalized_file(path: str, max_wait_ms: i64, inactivity_ms: i64) -> Result<MediaInfo, str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let max_wait = if max_wait_ms <= 0 { 600000 } else { max_wait_ms }
+    let inactivity = if inactivity_ms <= 0 { 15000 } else { inactivity_ms }
+    let start = std.perf.now_ns()
+    let last_size: i64 = -1
+    let last_mtime: i64 = 0
+    let last_change = std.perf.now_ns()
+    let stable: i64 = 0
+    loop {
+        if std.perf.now_ns() - start > (max_wait * 1000000).to_u64() {
+            return .Err("timed out waiting for ${file_stem(path)}")
+        }
+        let maybe: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => Option.None }
+        if maybe is .Some(st) {
+            let size = st.len.to_i64()
+            if size > 0 {
+                let mtime = st.modified.ns
+                if size != last_size || mtime != last_mtime {
+                    last_size = size
+                    last_mtime = mtime
+                    last_change = std.perf.now_ns()
+                    stable = 0
+                } else {
+                    stable += 1
+                }
+                if stable >= 3 {
+                    let probed = probe_media(path)
+                    if probed is .Ok(info) {
+                        if info.duration > 0.0 { return .Ok(info) }
+                    }
+                    stable = 0
+                }
+            }
+        }
+        if last_size > 0 && std.perf.now_ns() - last_change > (inactivity * 1000000).to_u64() {
+            return .Err("file stopped growing but ffprobe cannot read it: ${file_stem(path)}")
+        }
+        std.time.sleep(std.time.millis(250))
+    }
+}
+
+pub fn finalize_clip(src: str, dst: str, source_names: [str], trim_seconds: f64) -> Result<MediaInfo, str> needs { std.sys.Fs, std.sys.Process } {
+    let src_info = probe_media(src)?
+    if std.path.parent_view_in(std.path.host_flavor(), dst) is .Some(parent) {
+        let parent_owned = parent.clone()
+        let _ = try { std.sys.Fs.make_dir_all(parent_owned)?; true } catch { _ => false }
+    }
+    let tmp = "${dst}.tmp.mp4"
+    let nvenc_args = build_finalize_args(src, tmp, src_info.clone(), source_names.clone(), trim_seconds, true)
+    let fallback_args = build_finalize_args(src, tmp, src_info, source_names, trim_seconds, false)
+    if run_ffmpeg_fallback(nvenc_args, fallback_args) is .Err(err) {
+        remove_quiet(tmp)
+        return .Err(err)
+    }
+    if rename_file(tmp, dst) is .Err(err) {
+        remove_quiet(tmp)
+        return .Err(err)
+    }
+    let info = match probe_media(dst) {
+        .Ok(v) => v
+        .Err(e) => return .Err(e)
+    }
+    if info.tracks.is_empty() && !source_names.is_empty() {
+        info.tracks.push("Mix")
+        for name in source_names {
+            info.tracks.push(name.clone())
+        }
+    }
+    .Ok(info)
+}
+
+pub fn build_trim_args(src: str, tmp: str, start: f64, duration: f64, info: MediaInfo, nvenc: bool) -> Vec<str> {
+    let args = vec_from(["-hide_banner", "-loglevel", "error", "-ss", "${std.text.fmt_f64_fixed(start, 3)}", "-i", src.clone(), "-t", "${std.text.fmt_f64_fixed(duration, 3)}", "-map", "0:v:0?", "-map", "0:a?"])
+    if nvenc {
+        for a in move vec_from(["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "19", "-b:v", "0"]) { args.push(a) }
+    } else {
+        for a in move vec_from(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]) { args.push(a) }
+    }
+    for a in move vec_from(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]) { args.push(a) }
+    let i: i64 = 0
+    while i < info.tracks.len().to_i64() {
+        for a in move audio_title_args(i, info.tracks[i.to_u64()].clone()) { args.push(a) }
+        i += 1
+    }
+    for a in move vec_from(["-movflags", "+faststart", "-y"]) { args.push(a) }
+    args.push(tmp.clone())
+    args
+}
+
+// Re-encodes the active clip to an exact range, preserving every audio track.
+pub fn trim_exact(src: str, dst: str, start: f64, end: f64, info: MediaInfo) -> Result<MediaInfo, str> needs { std.sys.Fs, std.sys.Process } {
+    let real_start = if start > 0.0 { start } else { 0.0 }
+    if end <= real_start {
+        return .Err("trim end must be greater than start")
+    }
+    let duration = end - real_start
+    if std.path.parent_view_in(std.path.host_flavor(), dst) is .Some(parent) {
+        let parent_owned = parent.clone()
+        let _ = try { std.sys.Fs.make_dir_all(parent_owned)?; true } catch { _ => false }
+    }
+    let tmp = "${dst}.trim.mp4"
+    let primary = build_trim_args(src, tmp, real_start, duration, info.clone(), true)
+    let fallback = build_trim_args(src, tmp, real_start, duration, info.clone(), false)
+    if run_ffmpeg_fallback(primary, fallback) is .Err(err) {
+        remove_quiet(tmp)
+        return .Err(err)
+    }
+    if rename_file(tmp, dst) is .Err(err) {
+        remove_quiet(tmp)
+        return .Err(err)
+    }
+    let out = probe_media(dst)?
+    if out.tracks.is_empty() {
+        out.tracks = info.tracks.clone()
+    }
+    .Ok(out)
+}
+
+pub struct SharePreset {
+    pub id: str
+    pub label: str
+    pub max_w: i64
+    pub bitrate: i64
+}
+
+pub fn share_presets() -> [SharePreset; 3] {
+    [
+        SharePreset { id: "good", label: "Good (1080p, ~8 Mbps)", max_w: 1920, bitrate: 8_000_000 },
+        SharePreset { id: "small", label: "Small (720p, ~4 Mbps)", max_w: 1280, bitrate: 4_000_000 },
+        SharePreset { id: "original", label: "Original copy", max_w: 0, bitrate: 0 },
+    ]
+}
+
+pub fn valid_share_preset(preset: str) -> bool {
+    for p in share_presets() {
+        if p.id == preset {
+            return true
+        }
+    }
+    false
+}
+
+pub fn build_share_args(src: str, tmp: str, spec: SharePreset, nvenc: bool) -> Vec<str> {
+    let args = vec_from(["-hide_banner", "-loglevel", "error", "-i", src.clone(), "-map", "0:v:0?", "-map", "0:a:0?"])
+    let bitrate = "${spec.bitrate}"
+    let bufsize = "${spec.bitrate * 2}"
+    args.push("-vf")
+    args.push("scale=w='min(iw,${spec.max_w})':h=-2")
+    if nvenc {
+        for a in move vec_from(["-c:v", "h264_nvenc", "-preset", "p4", "-b:v", bitrate.clone(), "-maxrate", bitrate, "-bufsize", bufsize]) { args.push(a) }
+    } else {
+        for a in move vec_from(["-c:v", "libx264", "-preset", "veryfast", "-b:v", bitrate.clone(), "-maxrate", bitrate, "-bufsize", bufsize]) { args.push(a) }
+    }
+    for a in move vec_from(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", "-y"]) { args.push(a) }
+    args.push(tmp.clone())
+    args
+}
+
+pub fn encode_share(src: str, dst: str, preset: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let spec = SharePreset { id: "", label: "", max_w: 0, bitrate: 0 }
+    let found = false
+    for p in share_presets() {
+        if p.id == preset {
+            spec = p.clone()
+            found = true
+            break
+        }
+    }
+    if !found {
+        return .Err("unknown share preset \"$preset\"")
+    }
+    if std.path.parent_view_in(std.path.host_flavor(), dst) is .Some(parent) {
+        let parent_owned = parent.clone()
+        let _ = try { std.sys.Fs.make_dir_all(parent_owned)?; true } catch { _ => false }
+    }
+    let tmp = "${dst}.share.mp4"
+    if preset == "original" {
+        let args = vec_from(["-hide_banner", "-loglevel", "error", "-i", src.clone(), "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", "-y", tmp.clone()])
+        if run_ffmpeg(args) is .Err(err) {
+            let _ = try { std.sys.Fs.remove(tmp)?; true } catch { _ => false }
+            return .Err(err)
+        }
+        return rename_file(tmp, dst)
+    }
+    let primary = build_share_args(src, tmp, spec.clone(), true)
+    let fallback = build_share_args(src, tmp, spec, false)
+    if run_ffmpeg_fallback(primary, fallback) is .Err(err) {
+        remove_quiet(tmp)
+        return .Err(err)
+    }
+    rename_file(tmp, dst)
+}
+
+pub fn generate_thumbnail(src: str, dst: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    if std.path.parent_view_in(std.path.host_flavor(), dst) is .Some(parent) {
+        let parent_owned = parent.clone()
+        let _ = try { std.sys.Fs.make_dir_all(parent_owned)?; true } catch { _ => false }
+    }
+    let tmp = "${dst}.tmp.jpg"
+    let args = vec_from(["-hide_banner", "-loglevel", "error", "-ss", "0.3", "-i", src.clone(), "-frames:v", "1", "-vf", "scale=320:-2", "-q:v", "4", "-y", tmp.clone()])
+    if run_ffmpeg(args) is .Err(err) {
+        remove_quiet(tmp)
+        return .Err("thumbnail: $err")
+    }
+    rename_file(tmp, dst)
+}
+
+pub fn ensure_thumbnail(src: str, dst: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let maybe: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.stat(dst)?) } catch { std.sys.IoError { .. } => Option.None }
+    if maybe is .Some(st) {
+        if st.len > 0 {
+            return .Ok(())
+        }
+    }
+    generate_thumbnail(src, dst)
+}
+
+pub fn verify_tools() -> Result<(), str> needs { std.sys.Env, std.sys.Fs } {
+    let missing: Vec<str> = []
+    for tool in ["gpu-screen-recorder", "gsr-cli", "ffmpeg", "ffprobe"] {
+        if std.sys.which(tool, .AllowScripts) is .None {
+            missing.push(tool.clone())
+        }
+    }
+    if missing.is_empty() {
+        .Ok(())
+    } else {
+        .Err("missing required host tools: ${std.text.join(missing, ", ")}")
+    }
+}
+
+test "builds ffmpeg finalize args" {
+    let info = MediaInfo { duration: 40.0, width: 1920, height: 1080, audio_streams: 1, tracks: ["Mic"] }
+    let args = build_finalize_args("/tmp/src.mp4", "/tmp/out.mp4", info, ["Mic"], 30.0, false)
+    let joined = std.text.join(args, " ")
+    assert joined.contains("-ss 10.000")
+    assert joined.contains("-t 30.000")
+    assert joined.contains("[0:a:0]aformat")
+    assert joined.contains("amix=inputs=1")
+    assert joined.contains("title=Mix")
+    assert joined.contains("title=Mic")
+    assert joined.contains("-c:v libx264")
+}
+
+test "validates share presets" {
+    assert valid_share_preset("good")
+    assert valid_share_preset("small")
+    assert valid_share_preset("original")
+    assert !valid_share_preset("huge")
+}
+
+test "parses ffprobe output" {
+    let raw = r#"{"format":{"duration":"12.5"},"streams":[{"codec_type":"video","width":1280,"height":720},{"codec_type":"audio","tags":{"title":"Mic"}},{"codec_type":"audio","tags":{"handler_name":"SoundHandler"}}]}"#
+    let info = match parse_probe_json(raw) {
+        .Ok(v) => v
+        .Err(_) => MediaInfo {}
+    }
+    assert info.duration == 12.5
+    assert info.width == 1280 && info.height == 720
+    assert info.audio_streams == 2
+    assert info.tracks[0] == "Mic" && info.tracks[1] == "Audio 2"
+}

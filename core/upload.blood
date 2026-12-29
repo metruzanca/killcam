@@ -1,0 +1,285 @@
+namespace killcam.core
+
+pub struct S3Uploader {
+    pub endpoint: str
+    pub r#region: str
+    pub bucket: str
+    pub prefix: str
+    pub public_base_url: str
+    pub path_style: bool
+    pub access_key: str
+    pub secret_key: str
+}
+
+pub struct SignedPut {
+    pub url: str
+    pub authorization: str
+    pub amz_date: str
+    pub payload_hash: str
+    pub content_type: str
+}
+
+pub struct UrlParts {
+    pub scheme: str
+    pub host: str
+    pub port: str
+    pub path: str
+}
+
+pub fn hex_encode(bytes: [u8]) -> str {
+    let out = ""
+    let HEX: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
+    for b in bytes {
+        out.push_byte(HEX[(b >> 4).to_u64()])
+        out.push_byte(HEX[(b & 15).to_u64()])
+    }
+    out
+}
+
+fn is_unreserved(b: u8) -> bool {
+    (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~'
+}
+
+pub fn escape_path_segment(segment: str) -> str {
+    let out = ""
+    let HEX: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70]
+    let i: u64 = 0
+    while i < segment.len() {
+        let b = segment.byte(i)
+        if is_unreserved(b) {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(HEX[(b >> 4).to_u64()])
+            out.push_byte(HEX[(b & 15).to_u64()])
+        }
+        i += 1
+    }
+    out
+}
+
+pub fn escape_key_path(key: str) -> str {
+    let out = ""
+    let first = true
+    for seg in key.split("/") {
+        if !first {
+            out.push("/")
+        }
+        first = false
+        out.push(escape_path_segment(seg))
+    }
+    out
+}
+
+pub fn trim_slashes(text: str) -> str {
+    let out = text.trim().clone()
+    while out.starts_with("/") {
+        out = out[1..out.len()].clone()
+    }
+    while out.ends_with("/") {
+        out = out[0..out.len() - 1].clone()
+    }
+    out
+}
+
+pub fn parse_url(raw: str) -> Option<UrlParts> {
+    let trimmed = raw.trim()
+    let scheme_end = trimmed.find("://") ?? return .None
+    if scheme_end == 0 {
+        return .None
+    }
+    let scheme = trimmed[0..scheme_end].clone()
+    let rest = trimmed[scheme_end + 3..trimmed.len()].clone()
+    let slash = rest.find("/") ?? rest.len()
+    let authority = rest[0..slash].clone()
+    if authority.is_empty() {
+        return .None
+    }
+    let path = if slash < rest.len() { rest[slash..rest.len()].clone() } else { "" }
+    let colon = authority.rfind(":") ?? authority.len()
+    let host = authority[0..colon].clone()
+    let port = if colon < authority.len() { authority[colon + 1..authority.len()].clone() } else { "" }
+    if host.is_empty() {
+        return .None
+    }
+    .Some(UrlParts { scheme, host, port, path })
+}
+
+pub fn format_authority(host: str, port: str) -> str {
+    if port.is_empty() {
+        host.clone()
+    } else {
+        "$host:$port"
+    }
+}
+
+pub fn new_s3_uploader(cfg: S3Config, secrets: Secrets) -> Result<S3Uploader, str> {
+    let region_name = cfg.r#region.trim().clone()
+    if region_name.is_empty() {
+        region_name = "us-east-1"
+    }
+    .Ok(S3Uploader {
+        endpoint: cfg.endpoint.trim().clone()
+        r#region: region_name
+        bucket: cfg.bucket.trim().clone()
+        prefix: trim_slashes(cfg.prefix)
+        public_base_url: normalize_public_base_url(cfg.public_base_url)
+        path_style: cfg.path_style
+        access_key: secrets.s3_access_key.trim().clone()
+        secret_key: secrets.s3_secret_key.trim().clone()
+    })
+}
+
+pub fn validate_uploader(u: S3Uploader) -> Result<(), str> {
+    let missing: Vec<str> = []
+    if u.endpoint.trim().is_empty() { missing.push("endpoint") }
+    if u.bucket.trim().is_empty() { missing.push("bucket") }
+    if u.access_key.trim().is_empty() { missing.push("access key") }
+    if u.secret_key.trim().is_empty() { missing.push("secret key") }
+    if u.public_base_url.is_empty() { missing.push("public base URL") }
+    if !missing.is_empty() {
+        return .Err("S3 share settings missing: ${std.text.join(missing, ", ")}")
+    }
+    if parse_url(u.endpoint) is .None {
+        return .Err("invalid S3 endpoint \"${u.endpoint}\"")
+    }
+    .Ok(())
+}
+
+pub fn s3_object_key(u: S3Uploader, active_file: str, preset: str) -> str {
+    let stem = slugify(file_stem(active_file))
+    let slug_preset = slugify(preset)
+    let file = if slug_preset.is_empty() { "$stem.mp4" } else { "$stem-$slug_preset.mp4" }
+    let prefix = trim_slashes(u.prefix)
+    if prefix.is_empty() { file } else { "$prefix/$file" }
+}
+
+pub fn s3_public_url(u: S3Uploader, key: str) -> str {
+    let base = u.public_base_url.trim().clone()
+    while base.ends_with("/") {
+        base = base[0..base.len() - 1].clone()
+    }
+    "$base/${escape_key_path(key)}"
+}
+
+pub fn s3_object_url(u: S3Uploader, key: str) -> Result<UrlParts, str> {
+    let parsed = parse_url(u.endpoint) ?? return .Err("invalid S3 endpoint \"${u.endpoint}\"")
+    let base_path = trim_slashes(parsed.path)
+    if u.path_style {
+        let path = if base_path.is_empty() {
+            "/${escape_path_segment(u.bucket)}/${escape_key_path(key)}"
+        } else {
+            "/${escape_key_path(base_path)}/${escape_path_segment(u.bucket)}/${escape_key_path(key)}"
+        }
+        return .Ok(UrlParts { scheme: parsed.scheme, host: parsed.host, port: parsed.port, path })
+    }
+    let prefix = "${u.bucket}."
+    let host = if parsed.host.starts_with(prefix) { parsed.host } else { "$prefix${parsed.host}" }
+    let path = if base_path.is_empty() {
+        "/${escape_key_path(key)}"
+    } else {
+        "/${escape_key_path(base_path)}/${escape_key_path(key)}"
+    }
+    .Ok(UrlParts { scheme: parsed.scheme, host, port: parsed.port, path })
+}
+
+pub fn url_string(url: UrlParts) -> str {
+    "${url.scheme}://${format_authority(url.host, url.port)}${url.path}"
+}
+
+pub fn amz_dates(epoch_secs: i64) -> (str, str) {
+    let dt = std.time.at_offset(std.time.Timestamp { ns: epoch_secs * 1000000000 }, 0)
+    (std.time.format_civil(dt, "%Y%m%dT%H%M%SZ"), std.time.format_civil(dt, "%Y%m%d"))
+}
+
+pub fn hmac_bytes(key: [u8], data: [u8]) -> [u8; 32] {
+    std.crypto.hmac_sha256(key, data)
+}
+
+pub fn derive_signing_key(secret_key: str, date_stamp: str, region_name: str) -> [u8; 32] {
+    let k_secret = std.bytes.of_str("AWS4$secret_key")
+    let k_date = hmac_bytes(k_secret, std.bytes.of_str(date_stamp))
+    let k_region = hmac_bytes(k_date, std.bytes.of_str(region_name))
+    let k_service = hmac_bytes(k_region, std.bytes.of_str("s3"))
+    hmac_bytes(k_service, std.bytes.of_str("aws4_request"))
+}
+
+pub fn sign_put(u: S3Uploader, key: str, payload: [u8], content_type: str, epoch_secs: i64) -> Result<SignedPut, str> {
+    validate_uploader(u.clone())?
+    let url = s3_object_url(u.clone(), key)?
+    let (amz_date, date_stamp) = amz_dates(epoch_secs)
+    let payload_hash = hex_encode(std.crypto.sha256(payload))
+    let host_header = format_authority(url.host.clone(), url.port.clone())
+    let signed_headers = "host;x-amz-content-sha256;x-amz-date"
+    let canonical_headers = "host:$host_header\nx-amz-content-sha256:$payload_hash\nx-amz-date:$amz_date\n"
+    let canonical_request = std.text.join(["PUT", url.path.clone(), "", canonical_headers, signed_headers.clone(), payload_hash.clone()], "\n")
+    let scope = "$date_stamp/${u.r#region}/s3/aws4_request"
+    let string_to_sign = std.text.join(["AWS4-HMAC-SHA256", amz_date.clone(), scope.clone(), hex_encode(std.crypto.sha256(std.bytes.of_str(canonical_request)))], "\n")
+    let signing_key = derive_signing_key(u.secret_key.clone(), date_stamp, u.r#region.clone())
+    let signature = hex_encode(hmac_bytes(signing_key, std.bytes.of_str(string_to_sign)))
+    let authorization = "AWS4-HMAC-SHA256 Credential=${u.access_key}/$scope, SignedHeaders=$signed_headers, Signature=$signature"
+    .Ok(SignedPut { url: url_string(url), authorization, amz_date, payload_hash, content_type: content_type.clone() })
+}
+
+test "escapes keys and builds short urls" {
+    let cfg = S3Config {
+        endpoint: "https://s3.example.com"
+        bucket: "clips"
+        prefix: "clips/"
+        public_base_url: "outtakes.zanca.dev/"
+        path_style: true
+    }
+    let secrets = Secrets { s3_access_key: "a", s3_secret_key: "b" }
+    let u = match new_s3_uploader(cfg, secrets) {
+        .Ok(v) => v
+        .Err(_) => S3Uploader { endpoint: "", r#region: "", bucket: "", prefix: "", public_base_url: "", path_style: true, access_key: "", secret_key: "" }
+    }
+    assert validate_uploader(u.clone()).is_ok()
+    let key = s3_object_key(u.clone(), "Outtakes_2026-12-27_00-13-30_Helldivers-2_v2.mp4", "small")
+    assert key == "clips/Outtakes-2026-12-27-00-13-30-Helldivers-2-v2-small.mp4"
+    assert s3_public_url(u.clone(), "clips/a b/c.mp4") == "https://outtakes.zanca.dev/clips/a%20b/c.mp4"
+    let obj = match s3_object_url(u, "clips/a.mp4") { .Ok(v) => v, .Err(_) => UrlParts { scheme: "", host: "", port: "", path: "" } }
+    assert url_string(obj) == "https://s3.example.com/clips/clips/a.mp4"
+}
+
+test "signs a SigV4 PUT deterministically" {
+    let cfg = S3Config {
+        endpoint: "https://s3.example.com"
+        r#region: "us-east-1"
+        bucket: "clips"
+        prefix: "clips"
+        public_base_url: "https://media.example.com"
+        path_style: true
+    }
+    let secrets = Secrets { s3_access_key: "access", s3_secret_key: "secret" }
+    let u = match new_s3_uploader(cfg, secrets) {
+        .Ok(v) => v
+        .Err(_) => S3Uploader { endpoint: "", r#region: "", bucket: "", prefix: "", public_base_url: "", path_style: true, access_key: "", secret_key: "" }
+    }
+    let key = "clips/Outtakes-2026-12-27-00-13-30-Helldivers-2-v2-small.mp4"
+    let signed = match sign_put(u, key, std.bytes.of_str("hello"), "video/mp4", 1700000000) {
+        .Ok(v) => v
+        .Err(_) => SignedPut { url: "", authorization: "", amz_date: "", payload_hash: "", content_type: "" }
+    }
+    assert signed.url == "https://s3.example.com/clips/$key"
+    assert signed.amz_date == "20231114T221320Z"
+    assert signed.payload_hash == "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+    assert signed.authorization == "AWS4-HMAC-SHA256 Credential=access/20231114/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=266b2168e3332a8a24d49477416d257d83d0d7606eeb6c07c977dc7cc59f439a"
+}
+
+test "supports virtual-hosted-style endpoints" {
+    let cfg = S3Config {
+        endpoint: "https://t3.storageapi.dev"
+        r#region: "auto"
+        bucket: "my-bucket"
+        path_style: false
+        public_base_url: "https://cdn.example.com"
+    }
+    let secrets = Secrets { s3_access_key: "a", s3_secret_key: "b" }
+    let u = match new_s3_uploader(cfg, secrets) {
+        .Ok(v) => v
+        .Err(_) => S3Uploader { endpoint: "", r#region: "", bucket: "", prefix: "", public_base_url: "", path_style: true, access_key: "", secret_key: "" }
+    }
+    let obj = match s3_object_url(u, "clips/a.mp4") { .Ok(v) => v, .Err(_) => UrlParts { scheme: "", host: "", port: "", path: "" } }
+    assert url_string(obj) == "https://my-bucket.t3.storageapi.dev/clips/a.mp4"
+}

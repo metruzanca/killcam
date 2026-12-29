@@ -1,0 +1,228 @@
+namespace killcam.core
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Game {
+    pub name: str
+    pub matches: Vec<str> = []
+}
+
+@derive(std.Eq, std.Show)
+pub struct ProcInfo {
+    pub pid: str
+    pub candidates: Vec<str>
+}
+
+pub fn normalize_custom_game(g: CustomGame) -> CustomGame {
+    let matches: Vec<str> = []
+    let seen: Set<str> = Set.new<str>()
+    for raw in g.matches {
+        let m = raw.trim()
+        if m.is_empty() {
+            continue
+        }
+        if seen.insert(std.text.lower(m)) {
+            matches.push(m.clone())
+        }
+    }
+    CustomGame { name: g.name.trim().clone(), matches }
+}
+
+pub fn bundled_games() -> Vec<Game> {
+    try { std.json.decode<Vec<Game>>(bundled_games_json())? } catch { std.json.Bad { .. } => Vec.new() }
+}
+
+// Bundled games followed by user custom games, custom shadowing by name.
+pub fn all_games(custom: [CustomGame]) -> Vec<Game> {
+    let bundled = bundled_games()
+    let custom_names: Set<str> = Set.new<str>()
+    for c in custom {
+        custom_names.insert(std.text.lower(c.name.trim()))
+    }
+    let out: Vec<Game> = []
+    for g in bundled {
+        if !custom_names.contains(std.text.lower(g.name.trim())) {
+            out.push(g.clone())
+        }
+    }
+    for c in custom {
+        let normalized = normalize_custom_game(c)
+        if normalized.name.is_empty() || normalized.matches.is_empty() {
+            continue
+        }
+        out.push(Game { name: normalized.name, matches: normalized.matches })
+    }
+    out
+}
+
+pub fn match_process(games: [Game], candidates: [str]) -> str {
+    let normalized: Vec<str> = []
+    for raw in candidates {
+        let c = raw.trim()
+        if c.is_empty() {
+            continue
+        }
+        normalized.push(std.text.lower(c))
+        match std.path.file_name_view_in(std.path.host_flavor(), c) {
+            .Some(base) => normalized.push(std.text.lower(base)),
+            .None => ()
+        }
+    }
+    if normalized.is_empty() {
+        return ""
+    }
+    for g in games {
+        for raw_match in g.matches {
+            let m = std.text.lower(raw_match.trim())
+            if m.is_empty() {
+                continue
+            }
+            for candidate in normalized {
+                if candidate == m {
+                    return g.name.clone()
+                }
+            }
+        }
+    }
+    ""
+}
+
+pub fn detect_game_from_procs(procs: [ProcInfo], games: [Game]) -> str {
+    let names: Set<str> = Set.new<str>()
+    for p in procs {
+        let game = match_process(games, p.candidates)
+        if !game.is_empty() {
+            names.insert(game)
+        }
+    }
+    if names.len() == 1 {
+        return names.items()[0].clone()
+    }
+    ""
+}
+
+// Parses tab-separated "pid\tcomm\texe\targv0" lines from a process scan.
+pub fn parse_proc_scan(text: str) -> Vec<ProcInfo> {
+    let out: Vec<ProcInfo> = []
+    for raw_line in text.split("\n") {
+        let line = raw_line.trim()
+        if line.is_empty() {
+            continue
+        }
+        let cols = line.split("\t")
+        if cols.len() < 2 {
+            continue
+        }
+        let candidates: Vec<str> = []
+        for i in 1..cols.len() {
+            let value = cols[i].trim()
+            if !value.is_empty() {
+                candidates.push(value.clone())
+            }
+        }
+        if !candidates.is_empty() {
+            out.push(ProcInfo { pid: cols[0].clone(), candidates })
+        }
+    }
+    out
+}
+
+// Rewrites raw /proc/<pid> data into the same shape as the host scan script.
+pub fn parse_local_proc(pid: str, comm: str, exe: str, argv0: str) -> Option<ProcInfo> {
+    let candidates: Vec<str> = []
+    let c = comm.trim()
+    if !c.is_empty() {
+        candidates.push(c.clone())
+    }
+    let e = exe.trim()
+    if !e.is_empty() {
+        candidates.push(e.clone())
+    }
+    let a = argv0.trim()
+    if !a.is_empty() {
+        candidates.push(a.clone())
+    }
+    if candidates.is_empty() {
+        .None
+    } else {
+        .Some(ProcInfo { pid: pid.clone(), candidates })
+    }
+}
+
+pub fn scan_local_processes() -> Vec<ProcInfo> needs { std.sys.Fs } {
+    let out: Vec<ProcInfo> = []
+    let entries = std.sys.Fs.list("/proc") ?? return out
+    for entry in entries {
+        let pid = entry.name
+        if pid.is_empty() {
+            continue
+        }
+        let all_digits = true
+        let pi: u64 = 0
+        while pi < pid.len() {
+            let b = pid.byte(pi)
+            if b < '0' || b > '9' {
+                all_digits = false
+                break
+            }
+            pi += 1
+        }
+        if !all_digits {
+            continue
+        }
+        let dir = "/proc/$pid"
+        let comm = try { std.sys.Fs.read_text("$dir/comm")? } catch { _ => "" }
+        let exe = try { std.sys.Fs.read_link("$dir/exe")? } catch { _ => "" }
+        let argv0 = try {
+            let cmdline = std.sys.Fs.read("$dir/cmdline")?
+            let end: u64 = 0
+            while end < cmdline.len() && cmdline[end] != 0 {
+                end += 1
+            }
+            std.text.from_utf8_lossy(cmdline[0..end])
+        } catch { _ => "" }
+        if parse_local_proc(pid, comm, exe, argv0) is .Some(info) {
+            out.push(info)
+        }
+    }
+    out
+}
+
+pub fn detect_single_game_local(custom: [CustomGame]) -> Option<str> needs { std.sys.Fs } {
+    let procs = scan_local_processes()
+    let game = detect_game_from_procs(procs, all_games(custom))
+    if game.is_empty() { .None } else { .Some(game) }
+}
+
+test "matches game processes case-insensitively" {
+    let games = [
+        Game { name: "Overwatch 2", matches: ["Overwatch.exe"] },
+        Game { name: "Helldivers 2", matches: ["helldivers2.exe"] },
+    ]
+    assert match_process(games, ["/games/Overwatch.exe"]) == "Overwatch 2"
+    assert match_process(games, ["HELLDIVERS2.EXE"]) == "Helldivers 2"
+    assert match_process(games, ["bash"]) == ""
+}
+
+test "detects only a single running game" {
+    let games = [Game { name: "A", matches: ["a"] }, Game { name: "B", matches: ["b"] }]
+    let one = [ProcInfo { pid: "1", candidates: ["bash", "a"] }]
+    assert detect_game_from_procs(one, games) == "A"
+    let two = [
+        ProcInfo { pid: "1", candidates: ["a"] },
+        ProcInfo { pid: "2", candidates: ["b"] },
+    ]
+    assert detect_game_from_procs(two, games) == ""
+}
+
+test "parses host process scan" {
+    let procs = parse_proc_scan("12\tffxiv\t/home/u/ffxiv\tffxiv\nbad line\n")
+    assert procs.len() == 1 && procs[0].pid == "12"
+    assert procs[0].candidates.len() == 3
+}
+
+test "bundled games include a known title" {
+    let games = bundled_games()
+    assert games.len() > 100
+    let matched = match_process(all_games([]), ["Overwatch.exe"])
+    assert matched == "Overwatch 2"
+}

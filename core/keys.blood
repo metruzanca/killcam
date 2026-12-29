@@ -1,0 +1,54 @@
+namespace killcam.core
+
+// Linux evdev key codes for the supported single-key hotkeys.
+const KEY_TABLE: [str; 57] = [
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "PRINT", "SCROLLLOCK", "PAUSE", "INSERT", "HOME", "END", "PAGEUP", "PAGEDOWN",
+    "DELETE", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+    "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
+]
+
+const KEY_CODES: [u16; 57] = [
+    59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88,
+    99, 70, 119, 110, 102, 107, 104, 109,
+    111, 30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50,
+    49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44,
+    2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+]
+
+pub fn normalize_key_name(name: str) -> str {
+    let up = std.text.ascii_upper_str(name.trim())
+    if up.starts_with("KEY_") {
+        up = up["KEY_".len()..up.len()].clone()
+    }
+    for candidate in KEY_TABLE {
+        if candidate == up {
+            return candidate.clone()
+        }
+    }
+    ""
+}
+
+pub fn key_code(name: str) -> Option<u16> {
+    let normalized = normalize_key_name(name)
+    if normalized.is_empty() {
+        return .None
+    }
+    let i: u64 = 0
+    while i < KEY_TABLE.len() {
+        if KEY_TABLE[i] == normalized {
+            return .Some(KEY_CODES[i])
+        }
+        i += 1
+    }
+    .None
+}
+
+test "normalizes and maps keys" {
+    assert normalize_key_name(" f9 ") == "F9"
+    assert normalize_key_name("KEY_A") == "A"
+    assert key_code("F9") == .Some(67)
+    assert normalize_key_name("bogus") == ""
+    assert key_code("f10") == .Some(68)
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "killcam"
+    version: "0.1.0"
+    entry: "killcam.cli.main"
+    caps: [.Fs, .Net, .Process, .Env, .Stdio, .Clock, .Random, .Scheduler]
+    test_caps: [.Fs, .Process, .Env, .Stdio, .Clock, .Random, .Scheduler]
+}
