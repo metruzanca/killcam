@@ -11,8 +11,12 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
     killcam.core.remove_quiet(sock.clone())
     let listener = try { std.sys.Unix.listen_with_mode(sock.clone(), 8, 0o600)? } catch { _ => return 1 }
     let _ = try { std.sys.Net.set_nonblocking(listener, true)?; true } catch { std.sys.IoError { .. } => false }
+    let input_fds = killcam.platform.open_input_devices()
     while !d.quit {
         check_recorder(mut d)
+        if killcam.platform.poll_hotkey(input_fds, d.cfg.hotkey.key.clone()) && !d.saving {
+            trigger_save(mut d)
+        }
         let accepted: Option<std.os.Fd> = try { Option.Some(std.sys.Net.accept_nonblocking(listener)?) } catch { std.sys.IoError { .. } => Option.None }
         match move accepted {
             .Some(fd) => {
@@ -27,6 +31,7 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
         killcam.platform.recorder_stop(d.recorder_pid)
         d.recorder_pid = 0
     }
+    killcam.platform.close_input_devices(move input_fds)
     std.sys.Net.close_quiet(move listener)
     killcam.core.remove_quiet(sock)
     0

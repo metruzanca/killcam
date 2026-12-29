@@ -1,0 +1,18 @@
+[tasks.check]
+description = "Type-check and test the Blood packages"
+run = "blood check && blood test"
+
+[tasks.build]
+description = "Build killcamctl and killcamd into bin/"
+run = '''
+mkdir -p bin
+blood build killcam.cli.main -o bin/killcamctl
+blood build killcam.daemon.main -o bin/killcamd
+'''
+
+[tasks.smoke]
+description = "Run the daemon smoke test with fake GSR and real ffmpeg"
+run = '''
+mise run build
+sh scripts/smoke-daemon.sh "$PWD/bin/killcamctl" "$PWD/bin/killcamd"
+'''

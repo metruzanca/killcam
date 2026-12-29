@@ -1,0 +1,59 @@
+namespace killcam.platform
+
+// Opens /dev/input/event* devices for nonblocking reads. Devices that cannot
+// be opened (typically missing input group permission) are skipped.
+pub fn open_input_devices() -> Vec<std.os.Fd> needs { std.sys.Fs } {
+    let opened: Vec<std.os.Fd> = []
+    let entries = try { std.sys.Fs.list("/dev/input")? } catch { _ => return opened }
+    for entry in move entries {
+        let name = entry.name
+        if !name.starts_with("event") {
+            continue
+        }
+        let path = std.path.join("/dev/input", name)
+        let maybe: Option<std.os.Fd> = try { Option.Some(std.sys.Fs.open(path, std.sys.OpenHow.ReadNonBlock)?) } catch { std.sys.IoError { .. } => Option.None }
+        match move maybe {
+            .Some(fd) => opened.push(move fd)
+            .None => ()
+        }
+    }
+    opened
+}
+
+pub fn close_input_devices(move fds: Vec<std.os.Fd>) needs { std.sys.Fs } {
+    for fd in move fds {
+        std.sys.Fs.close_quiet(move fd)
+    }
+}
+
+// Drains queued input events and reports whether the configured key was pressed.
+pub fn poll_hotkey(fds: Vec<std.os.Fd>, key_name: str) -> bool needs { std.sys.Fs } {
+    let key = match killcam.core.key_code(key_name) {
+        .Some(v) => v
+        .None => return false
+    }
+    let pressed = false
+    for fd in fds {
+        let buf = std.bytes.Bytes.with_capacity(1024)
+        let n = try { std.sys.Fs.read_some(fd, mut buf)? } catch { std.sys.IoError { .. } => 0 }
+        if n == 0 {
+            continue
+        }
+        let view = buf.view_of()
+        let off: u64 = 0
+        while off + 24 <= view.len() {
+            let ev_type = view[off + 16].to_u16() | (view[off + 17].to_u16() << 8)
+            let ev_code = view[off + 18].to_u16() | (view[off + 19].to_u16() << 8)
+            let v0 = view[off + 20].to_u32()
+            let v1 = view[off + 21].to_u32()
+            let v2 = view[off + 22].to_u32()
+            let v3 = view[off + 23].to_u32()
+            let value = v0 | (v1 << 8) | (v2 << 16) | (v3 << 24)
+            if ev_type == 1u16 && ev_code == key && value == 1u32 {
+                pressed = true
+            }
+            off += 24
+        }
+    }
+    pressed
+}

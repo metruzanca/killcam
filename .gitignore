@@ -7,3 +7,6 @@
 *.o
 *.obj
 /killcam
+/bin/
+/.dev/
+/build/
