@@ -24,33 +24,39 @@ fn truncate_text(text: str, max_bytes: u64) -> str {
     "${text[0..cut]}..."
 }
 
-fn draw_modal_share(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, heading_st: ui.StyleId, muted_st: ui.StyleId, content_w: f32) {
-    let preset = preset_at(s.share_preset)
-    let rec = share_record(clip, preset)
-    let uploading = match rec {
-        .Some(r) => r.status == "encoding" || r.status == "uploading"
-        .None => false
-    }
-    let btn_label = if uploading { "Uploading..." } else { "Upload" }
-    v.row("share_header", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-        v.text("share_h", "Share & upload", heading_st)
-        v.space()
-        small_primary_button(mut v, "upload", btn_label, Msg.ShareClip, uploading)
-    }
-    ui.kit.segments(mut v, "presets", ["Good 1080p", "Small 720p", "Original"], s.share_preset, content_w, .Dark, |ix| Msg.SharePreset(ix))
-    if rec is .Some(r) {
-        if !r.error.is_empty() {
-            v.text_box("share_err", truncate_text("Error: ${r.error}", 48), .Fill, .Hug, muted_st)
-        } else if !r.status.is_empty() {
-            v.text("share_status", "Status: ${r.status}", muted_st)
+fn draw_modal_share(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: ui.Theme, heading_st: ui.StyleId, label_st: ui.StyleId, muted_st: ui.StyleId) {
+    v.text("share_h", "Share & upload", heading_st)
+    if existing_share(clip) is .Some(rec) {
+        if !rec.error.is_empty() {
+            v.text_box("share_err", "Error: ${rec.error}", .Fill, .Hug, muted_st)
+        } else if rec.status == "encoding" {
+            v.text("share_status", "Encoding upload copy...", muted_st)
+        } else if rec.status == "uploading" {
+            v.text("share_status", "Uploading...", muted_st)
         }
-        if !r.url.is_empty() {
-            v.row("url_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                v.text_box("url", truncate_text(r.url.clone(), 30), .Fill, .Hug, muted_st)
-                small_secondary_button(mut v, "copy_modal", "Copy", Msg.CopyLink(r.url.clone()), false)
-            }
+        if !rec.url.is_empty() {
+            let url_st = v.style(ui.Style {
+                bg: .Some(t.bg)
+                border_w: 1.0
+                border: .Some(t.border)
+                radius: 6.0
+                pad: ui.Insets.xy(8.0, 6.0)
+            })
+            v.col("url_preview", ui.Box { w: .Fill, h: .Hug, style: url_st }, |mut v| {
+                v.text_box("url_text", rec.url.clone(), .Fill, .Hug, muted_st)
+            })
+            primary_button_fill(mut v, "copy_modal", "Copy link", Msg.CopyLink(rec.url.clone()), false)
+        } else if rec.status == "done" {
+            v.text("share_done", "Uploaded", muted_st)
         }
+        small_danger_button_fill(mut v, "delete_share", "Delete upload", Msg.DeleteShare(rec.preset.clone()), false)
+        return
     }
+    v.col("share_form", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+        v.text("quality_label", "Quality", label_st)
+        ui.kit.select(mut v, "presets", "Select quality", ["1080p", "720p", "Original"], .Some(s.share_preset), s.share_select_open, .Dark, Msg.ToggleShareSelect, |ix| Msg.SharePreset(ix))
+        primary_button_fill(mut v, "upload", "Upload", Msg.ShareClip, false)
+    })
 }
 
 fn draw_modal_versions(clip: killcam.core.ClipView, mut v: ui.View<Msg>, heading_st: ui.StyleId, muted_st: ui.StyleId) {
@@ -157,18 +163,15 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
                         }
                     }
                     v.col("sidebar", ui.Box { w: .Fixed(sidebar_w), h: .Fixed(body_h), gap: SIDEBAR_GAP, style: sidebar_st }) { mut v =>
-                        v.row("details_header", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                            v.text("details_h", "Details", section_st)
-                            v.space()
-                            small_secondary_button(mut v, "update", "Update", Msg.UpdateClip, false)
-                        }
+                        v.text("details_h", "Details", section_st)
                         v.col("details_fields", ui.Box { w: .Fill, gap: SIDEBAR_GAP }) { mut v =>
-                            labeled_field(mut v, FIELD_TITLE, "f_title", "Title", s.title, .Fill, label_st)
-                            labeled_field(mut v, FIELD_GAME, "f_game", "Game", s.game, .Fill, label_st)
-                            labeled_field(mut v, FIELD_TAGS, "f_tags", "Tags (comma separated)", s.tags, .Fill, label_st)
+                            labeled_field(mut v, FIELD_TITLE, "f_title", "Title", s.title, .Fill, label_st, t)
+                            labeled_field(mut v, FIELD_GAME, "f_game", "Game", s.game, .Fill, label_st, t)
+                            labeled_field(mut v, FIELD_TAGS, "f_tags", "Tags (comma separated)", s.tags, .Fill, label_st, t)
                         }
+                        small_primary_button_fill(mut v, "apply", "Apply", Msg.UpdateClip, !details_dirty(s, clip.clone()))
                         ui.kit.divider_h(mut v, "d_share", .Dark)
-                        draw_modal_share(s, mut v, clip.clone(), section_st, muted_st, sidebar_inner_w)
+                        draw_modal_share(s, mut v, clip.clone(), t, section_st, label_st, muted_st)
                         ui.kit.divider_h(mut v, "d_versions", .Dark)
                         draw_modal_versions(clip, mut v, section_st, muted_st)
                         v.space()

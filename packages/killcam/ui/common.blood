@@ -1,9 +1,14 @@
 namespace killcam.gui
 
-fn labeled_field(mut v: ui.View<Msg>, id: u64, key: str, label: str, value: str, width: ui.Sizing, label_st: ui.StyleId) {
+fn labeled_field(mut v: ui.View<Msg>, id: u64, key: str, label: str, value: str, width: ui.Sizing, label_st: ui.StyleId, t: ui.Theme) {
+    let field_st = if value.is_empty() {
+        v.style(ui.Style { color: .Some(t.muted) })
+    } else {
+        v.style(ui.Style { color: .Some(t.text) })
+    }
     v.col(key, ui.Box { w: width, gap: 2.0 }) { mut v =>
         v.text("lbl", label, label_st)
-        v.field("f", label, value, ui.FieldSpec { w: .Fill }, |move x| Msg.SetText(id, move x))
+        v.field("f", label, value, ui.FieldSpec { w: .Fill, style: field_st }, |move x| Msg.SetText(id, move x))
     }
 }
 
@@ -37,4 +42,20 @@ fn small_ghost_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, 
 
 fn small_danger_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
     ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Danger, size: .Sm, disabled }, .Dark, msg)
+}
+
+fn primary_button_fill(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Primary, disabled, fill: true }, .Dark, msg)
+}
+
+fn secondary_button_fill(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Secondary, disabled, fill: true }, .Dark, msg)
+}
+
+fn small_primary_button_fill(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled, fill: true }, .Dark, msg)
+}
+
+fn small_danger_button_fill(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Danger, size: .Sm, disabled, fill: true }, .Dark, msg)
 }

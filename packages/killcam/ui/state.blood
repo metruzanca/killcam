@@ -47,7 +47,9 @@ enum Msg {
     TrimClip
     Restore(str)
     SharePreset(u64)
+    ToggleShareSelect
     ShareClip
+    DeleteShare(str)
     Reveal
     AskDelete
     ConfirmDelete
@@ -93,6 +95,7 @@ struct AppState {
     trim_end_sec: f64 = 0.0
     trim_drag_mode: u8 = 0
     share_preset: u64 = 0
+    share_select_open: bool = false
     modal_confirm_delete: bool = false
     card_confirm_delete: str = ""
 
@@ -209,6 +212,28 @@ fn share_record(clip: killcam.core.ClipView, preset: str) -> Option<killcam.core
     clip.shares.lookup(preset.clone())
 }
 
+fn existing_share(clip: killcam.core.ClipView) -> Option<killcam.core.ShareRecord> {
+    let first: Option<killcam.core.ShareRecord> = .None
+    for preset in ["good", "small", "original"] {
+        if clip.shares.lookup(preset.clone()) is .Some(rec) {
+            if rec.status == "done" && !rec.url.is_empty() {
+                return .Some(rec.clone())
+            }
+            if first is .None {
+                first = .Some(rec.clone())
+            }
+        }
+    }
+    first
+}
+
+fn details_dirty(s: AppState, clip: killcam.core.ClipView) -> bool {
+    if s.title != clip.title || s.game != clip.game {
+        return true
+    }
+    s.tags != std.text.join(clip.tags, ", ")
+}
+
 fn trim_is_dirty(s: AppState) -> bool {
     let dur = modal_duration(s)
     if dur <= 0.0 { return false }
@@ -281,6 +306,7 @@ fn open_modal(mut s: AppState, id: str) {
             s.trim_end_sec = clip.duration
             s.trim_drag_mode = 0
             s.share_preset = 0
+            s.share_select_open = false
             s.modal_confirm_delete = false
             s.video_error = ""
         }
@@ -432,6 +458,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .CloseModal => {
             s.modal_id = ""
             s.modal_confirm_delete = false
+            s.share_select_open = false
             s.trim_drag_mode = 0
             set_message(mut s, "")
             set_error(mut s, "")
@@ -450,6 +477,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             if s.modal_id == id {
                 s.modal_id = ""
                 s.modal_confirm_delete = false
+                s.share_select_open = false
             }
             refresh_clips(mut s)
         }
@@ -506,10 +534,20 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             simple_rpc(mut s, req, "Version restored")
             refresh_clips(mut s)
         }
-        .SharePreset(ix) => s.share_preset = ix
+        .SharePreset(ix) => {
+            s.share_preset = ix
+            s.share_select_open = false
+        }
+        .ToggleShareSelect => s.share_select_open = !s.share_select_open
         .ShareClip => {
+            s.share_select_open = false
             let req = killcam.rpc.RpcRequest { method: "share_clip".clone(), id_arg: s.modal_id.clone(), preset: preset_at(s.share_preset) }
             simple_rpc(mut s, req, "Share finished")
+            refresh_clips(mut s)
+        }
+        .DeleteShare(preset) => {
+            let req = killcam.rpc.RpcRequest { method: "delete_share".clone(), id_arg: s.modal_id.clone(), preset }
+            simple_rpc(mut s, req, "Upload deleted")
             refresh_clips(mut s)
         }
         .Reveal => {
@@ -523,6 +561,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             simple_rpc(mut s, req, "Clip deleted")
             s.modal_id = ""
             s.modal_confirm_delete = false
+            s.share_select_open = false
             refresh_clips(mut s)
         }
         .ReloadSettings => load_settings(mut s)

@@ -123,6 +123,13 @@ fn run_cli() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix,
             }
             call_and_print(killcam.rpc.RpcRequest { method: "share_clip".clone(), id_arg: args[1].clone(), preset: args[2].clone() })
         }
+        "unshare" => {
+            if args.len() < 3 {
+                print_line("usage: killcamctl unshare <id> <preset>")
+                return 2
+            }
+            call_and_print(killcam.rpc.RpcRequest { method: "delete_share".clone(), id_arg: args[1].clone(), preset: args[2].clone() })
+        }
         "set-settings" => {
             if args.len() < 2 {
                 print_line("usage: killcamctl set-settings <settings.json>")

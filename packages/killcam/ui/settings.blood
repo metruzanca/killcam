@@ -17,12 +17,12 @@ fn draw_settings_page(s: AppState, mut v: ui.View<Msg>, t: ui.Theme) {
                 v.col("recording_body", ui.Box { w: .Fill, gap: 12.0 }, |mut v| {
                     v.text("h", "Recording", section_st)
                     v.grid("rec_grid", ui.Box { w: .Fill, gap: 12.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
-                        labeled_field(mut v, FIELD_DISPLAY, "f_display", "Display", s.display, .Fill, label_st)
-                        labeled_field(mut v, FIELD_FPS, "f_fps", "FPS", s.fps, .Fill, label_st)
-                        labeled_field(mut v, FIELD_BUFFER, "f_buffer", "Replay buffer (seconds)", s.buffer_secs, .Fill, label_st)
-                        labeled_field(mut v, FIELD_CLIP, "f_clip", "Clip length (seconds)", s.clip_secs, .Fill, label_st)
-                        labeled_field(mut v, FIELD_OUTPUT, "f_output", "Clips folder", s.output_dir, .Fill, label_st)
-                        labeled_field(mut v, FIELD_HOTKEY, "f_hotkey", "Hotkey", s.hotkey, .Fill, label_st)
+                        labeled_field(mut v, FIELD_DISPLAY, "f_display", "Display", s.display, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_FPS, "f_fps", "FPS", s.fps, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_BUFFER, "f_buffer", "Replay buffer (seconds)", s.buffer_secs, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_CLIP, "f_clip", "Clip length (seconds)", s.clip_secs, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_OUTPUT, "f_output", "Clips folder", s.output_dir, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_HOTKEY, "f_hotkey", "Hotkey", s.hotkey, .Fill, label_st, t)
                     })
                 })
             }
@@ -35,10 +35,10 @@ fn draw_settings_page(s: AppState, mut v: ui.View<Msg>, t: ui.Theme) {
                         ui.kit.switch(mut v, "sw_discord", "Discord track", s.base_cfg.audio.discord_enabled, Msg.ToggleDiscord, .Dark)
                     })
                     v.grid("audio_grid", ui.Box { w: .Fill, gap: 12.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
-                        labeled_field(mut v, FIELD_MIC_DEVICE, "f_micdev", "Microphone device (blank = default input)", s.mic_device, .Fill, label_st)
-                        labeled_field(mut v, FIELD_DISCORD_APP, "f_dapp", "Discord application name", s.discord_app, .Fill, label_st)
-                        labeled_field(mut v, FIELD_EXCLUSIONS, "f_excl", "Excluded app names (comma separated)", s.exclusions, .Fill, label_st)
-                        labeled_field(mut v, FIELD_EXTRAS, "f_extras", "Extra tracks (Name=app; Name2=app2)", s.extras, .Fill, label_st)
+                        labeled_field(mut v, FIELD_MIC_DEVICE, "f_micdev", "Microphone device (blank = default input)", s.mic_device, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_DISCORD_APP, "f_dapp", "Discord application name", s.discord_app, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_EXCLUSIONS, "f_excl", "Excluded app names (comma separated)", s.exclusions, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_EXTRAS, "f_extras", "Extra tracks (Name=app; Name2=app2)", s.extras, .Fill, label_st, t)
                     })
                     v.text("audio_hint", "The Game track records every app except the excluded list. Discord voice is captured separately.", muted_st)
                     if s.audio_devices.len() > 0 {
@@ -59,7 +59,7 @@ fn draw_settings_page(s: AppState, mut v: ui.View<Msg>, t: ui.Theme) {
                     v.grid("sound_grid", ui.Box { w: .Fill, gap: 12.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
                         ui.kit.switch(mut v, "sw_sound", "Clip saved chime", s.base_cfg.sound.enabled, Msg.ToggleSound, .Dark)
                         ui.kit.switch(mut v, "sw_autostart", "Start daemon at login", s.base_cfg.autostart, Msg.ToggleAutostart, .Dark)
-                        labeled_field(mut v, FIELD_SOUND_VOLUME, "f_vol", "Chime volume (0.0 - 1.0)", s.sound_volume, .Fill, label_st)
+                        labeled_field(mut v, FIELD_SOUND_VOLUME, "f_vol", "Chime volume (0.0 - 1.0)", s.sound_volume, .Fill, label_st, t)
                     })
                 })
             }
@@ -67,20 +67,20 @@ fn draw_settings_page(s: AppState, mut v: ui.View<Msg>, t: ui.Theme) {
                 v.col("games_body", ui.Box { w: .Fill, gap: 10.0 }, |mut v| {
                     v.text("h", "Game list", section_st)
                     v.text("hint", "Add custom games as Name | match1, match2; Name2 | match3", muted_st)
-                    labeled_field(mut v, FIELD_CUSTOM_GAMES, "f_games", "Custom games", s.custom_games, .Fill, label_st)
+                    labeled_field(mut v, FIELD_CUSTOM_GAMES, "f_games", "Custom games", s.custom_games, .Fill, label_st, t)
                 })
             }
             ui.kit.card_toned(mut v, "card_s3", .Default, .Dark) { mut v =>
                 v.col("s3_body", ui.Box { w: .Fill, gap: 12.0 }, |mut v| {
                     v.text("h", "S3 sharing", section_st)
                     v.grid("s3_grid", ui.Box { w: .Fill, gap: 12.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
-                        labeled_field(mut v, FIELD_S3_ENDPOINT, "f_ep", "Endpoint URL", s.s3_endpoint, .Fill, label_st)
-                        labeled_field(mut v, FIELD_S3_REGION, "f_reg", "Region", s.s3_region, .Fill, label_st)
-                        labeled_field(mut v, FIELD_S3_BUCKET, "f_bucket", "Bucket", s.s3_bucket, .Fill, label_st)
-                        labeled_field(mut v, FIELD_S3_PREFIX, "f_prefix", "Key prefix", s.s3_prefix, .Fill, label_st)
-                        labeled_field(mut v, FIELD_S3_PUBLIC, "f_pub", "Public base URL", s.s3_public, .Fill, label_st)
-                        labeled_field(mut v, FIELD_S3_ACCESS, "f_access", "Access key", s.s3_access, .Fill, label_st)
-                        labeled_field(mut v, FIELD_S3_SECRET, "f_secret", "Secret key", s.s3_secret, .Fill, label_st)
+                        labeled_field(mut v, FIELD_S3_ENDPOINT, "f_ep", "Endpoint URL", s.s3_endpoint, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_S3_REGION, "f_reg", "Region", s.s3_region, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_S3_BUCKET, "f_bucket", "Bucket", s.s3_bucket, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_S3_PREFIX, "f_prefix", "Key prefix", s.s3_prefix, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_S3_PUBLIC, "f_pub", "Public base URL", s.s3_public, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_S3_ACCESS, "f_access", "Access key", s.s3_access, .Fill, label_st, t)
+                        labeled_field(mut v, FIELD_S3_SECRET, "f_secret", "Secret key", s.s3_secret, .Fill, label_st, t)
                         v.col("path_style", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                             v.text("lbl", "Bucket URL style", label_st)
                             ui.kit.switch_compact(mut v, "sw_path", "Path-style URLs", s.base_cfg.share.s3.path_style, Msg.TogglePathStyle, .Dark)

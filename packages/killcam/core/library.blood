@@ -447,6 +447,17 @@ pub fn set_share(clips_dir: str, move meta: ClipMeta, preset: str, rec: ShareRec
     }
 }
 
+// Removes a share record and its local share copy.
+pub fn remove_share(clips_dir: str, move meta: ClipMeta, preset: str) -> Result<ClipMeta, str> needs { std.sys.Fs } {
+    let copy = share_copy_path(clips_dir.clone(), meta.id.clone(), preset.clone())
+    let _ = try { std.sys.Fs.remove(copy)?; true } catch { _ => false }
+    let _ = meta.shares.remove(preset.clone())
+    match write_meta(clips_dir, meta.clone()) {
+        .Ok => .Ok(meta)
+        .Err(e) => .Err(e)
+    }
+}
+
 test "normalizes tags and slugs" {
     assert normalize_tags(["  a ", "A", "b", ""]) == ["a", "b"]
     assert slugify("  Overwatch 2! ") == "Overwatch-2"
@@ -492,5 +503,52 @@ test "sidecars round trip and list newest first" {
             .Err(e) => { dbg(e); assert false }
         }
         assert !(std.sys.Fs.exists(std.path.join(dir, "Outtakes_test.mp4")) ?? true)
+    }
+}
+
+test "removes a share record and its local copy" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("killcam-share")?
+        let dir = std.r#test.TempDir.path(tmp)
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let meta = ClipMeta {
+            schema_version: 1
+            id: "Clip"
+            created_at: "2026-12-29T00:00:00Z"
+            active_file: "Clip.mp4"
+            title: "Clip"
+            game: ""
+            duration: 2.0
+            width: 320
+            height: 180
+            tracks: ["Mix"]
+            versions: [VersionInfo { file: "Clip.mp4", kind: "original", duration: 2.0, width: 320, height: 180, tracks: ["Mix"] }]
+        }
+        std.sys.write_text(std.path.join(dir, "Clip.mp4"), "x")?
+        let rec = ShareRecord {
+            preset: "small"
+            path: "shares/Clip/small.mp4"
+            url: "https://example.test/clip.mp4"
+            status: "done"
+        }
+        let saved = match set_share(dir.clone(), meta.clone(), "small", rec) {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; meta.clone() }
+        }
+        let copy_dir = std.path.join(dir.clone(), "shares/Clip")
+        std.sys.Fs.make_dir_all(copy_dir.clone())?
+        let copy = std.path.join(copy_dir, "small.mp4")
+        std.sys.write_text(copy.clone(), "copy")?
+        let removed = match remove_share(dir.clone(), saved, "small") {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; meta.clone() }
+        }
+        assert removed.shares.lookup("small") is .None
+        assert !(std.sys.Fs.exists(copy) ?? true)
+        let reloaded = match load_clip(dir, "Clip") {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; meta }
+        }
+        assert reloaded.shares.lookup("small") is .None
     }
 }
