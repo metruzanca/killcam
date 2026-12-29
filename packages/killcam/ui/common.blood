@@ -1,10 +1,5 @@
 namespace killcam.gui
 
-pub const MODAL_WIDTH: f32 = 720.0
-pub const MODAL_PAD: f32 = 16.0
-pub const MODAL_CONTENT_W: f32 = 688.0
-pub const VIDEO_H: f32 = 387.0
-
 fn labeled_field(mut v: ui.View<Msg>, id: u64, key: str, label: str, value: str, width: ui.Sizing, label_st: ui.StyleId) {
     v.col(key, ui.Box { w: width, gap: 2.0 }) { mut v =>
         v.text("lbl", label, label_st)

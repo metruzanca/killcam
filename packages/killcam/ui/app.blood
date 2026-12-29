@@ -275,6 +275,9 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net,
         r.reconcile_windows()
         if !opened {
             if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
+            let _ = r.with_window(ui.app.MAIN, |mut sh| {
+                let _ = sh.set_min_size(1000.0, 640.0)
+            })
             opened = true
         }
         let pump = r.begin_pre_shell()
