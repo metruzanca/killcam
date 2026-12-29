@@ -5,9 +5,141 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define KILLCAM_MAX_AUDIO_STREAMS 16
+
+typedef struct _KillcamMixerBin {
+    GstBin parent;
+    GstElement *mixer;
+    GstElement *converters[KILLCAM_MAX_AUDIO_STREAMS];
+    GstPad *mixer_pads[KILLCAM_MAX_AUDIO_STREAMS];
+} KillcamMixerBin;
+
+typedef struct _KillcamMixerBinClass {
+    GstBinClass parent_class;
+} KillcamMixerBinClass;
+
+static void killcam_mixer_bin_init(KillcamMixerBin *self);
+static void killcam_mixer_bin_class_init(KillcamMixerBinClass *klass);
+G_DEFINE_TYPE(KillcamMixerBin, killcam_mixer_bin, GST_TYPE_BIN)
+
+static GstStaticPadTemplate killcam_mixer_sink_template =
+    GST_STATIC_PAD_TEMPLATE("sink_%u", GST_PAD_SINK, GST_PAD_REQUEST,
+                            GST_STATIC_CAPS("audio/x-raw"));
+
+static int killcam_mixer_pad_index(const gchar *name) {
+    if (!name || strncmp(name, "sink_", 5u) != 0) return -1;
+    const char *p = name + 5;
+    if (!*p) return -1;
+    char *end = NULL;
+    long v = strtol(p, &end, 10);
+    if (!end || *end != '\0' || v < 0 || v >= KILLCAM_MAX_AUDIO_STREAMS) return -1;
+    return (int)v;
+}
+
+static GstPad *killcam_mixer_bin_request_new_pad(GstElement *element, GstPadTemplate *templ, const gchar *name, const GstCaps *caps) {
+    (void)templ;
+    (void)caps;
+    KillcamMixerBin *self = (KillcamMixerBin *)element;
+    if (!self->mixer) return NULL;
+    int idx = killcam_mixer_pad_index(name);
+    if (idx < 0) {
+        for (int i = 0; i < KILLCAM_MAX_AUDIO_STREAMS; i++) {
+            if (!self->converters[i]) { idx = i; break; }
+        }
+    }
+    if (idx < 0 || self->converters[idx]) return NULL;
+    GstElement *conv = gst_element_factory_make("audioconvert", NULL);
+    if (!conv) return NULL;
+    if (!gst_bin_add(GST_BIN(self), conv)) return NULL;
+    GstPad *sink = gst_element_get_static_pad(conv, "sink");
+    GstPad *src = gst_element_get_static_pad(conv, "src");
+    GstPad *mpad = gst_element_request_pad_simple(self->mixer, "sink_%u");
+    if (!sink || !src || !mpad) {
+        if (sink) gst_object_unref(sink);
+        if (src) gst_object_unref(src);
+        if (mpad) gst_object_unref(mpad);
+        gst_bin_remove(GST_BIN(self), conv);
+        return NULL;
+    }
+    gchar *gname = g_strdup_printf("sink_%d", idx);
+    GstPad *ghost = gst_ghost_pad_new(gname, sink);
+    g_free(gname);
+    gst_object_unref(sink);
+    if (!ghost) {
+        gst_element_release_request_pad(self->mixer, mpad);
+        gst_object_unref(mpad);
+        gst_object_unref(src);
+        gst_bin_remove(GST_BIN(self), conv);
+        return NULL;
+    }
+    if (!gst_element_add_pad(element, ghost)) {
+        gst_object_unref(ghost);
+        gst_element_release_request_pad(self->mixer, mpad);
+        gst_object_unref(mpad);
+        gst_object_unref(src);
+        gst_bin_remove(GST_BIN(self), conv);
+        return NULL;
+    }
+    if (gst_pad_link(src, mpad) != GST_PAD_LINK_OK) {
+        gst_element_remove_pad(element, ghost);
+        gst_element_release_request_pad(self->mixer, mpad);
+        gst_object_unref(mpad);
+        gst_object_unref(src);
+        gst_bin_remove(GST_BIN(self), conv);
+        return NULL;
+    }
+    gst_object_unref(src);
+    self->converters[idx] = conv;
+    self->mixer_pads[idx] = mpad;
+    gst_element_sync_state_with_parent(conv);
+    return ghost;
+}
+
+static void killcam_mixer_bin_release_pad(GstElement *element, GstPad *pad) {
+    KillcamMixerBin *self = (KillcamMixerBin *)element;
+    int idx = killcam_mixer_pad_index(GST_PAD_NAME(pad));
+    if (idx >= 0 && idx < KILLCAM_MAX_AUDIO_STREAMS) {
+        if (self->mixer_pads[idx]) {
+            gst_element_release_request_pad(self->mixer, self->mixer_pads[idx]);
+            gst_object_unref(self->mixer_pads[idx]);
+            self->mixer_pads[idx] = NULL;
+        }
+        if (self->converters[idx]) {
+            GstElement *conv = self->converters[idx];
+            self->converters[idx] = NULL;
+            gst_element_set_state(conv, GST_STATE_NULL);
+            gst_bin_remove(GST_BIN(self), conv);
+        }
+    }
+    gst_element_remove_pad(element, pad);
+}
+
+static void killcam_mixer_bin_init(KillcamMixerBin *self) {
+    memset(self->converters, 0, sizeof(self->converters));
+    memset(self->mixer_pads, 0, sizeof(self->mixer_pads));
+    self->mixer = gst_element_factory_make("audiomixer", NULL);
+    if (!self->mixer) return;
+    gst_bin_add(GST_BIN(self), self->mixer);
+    GstPad *src = gst_element_get_static_pad(self->mixer, "src");
+    if (src) {
+        GstPad *ghost = gst_ghost_pad_new("src", src);
+        if (ghost) gst_element_add_pad(GST_ELEMENT(self), ghost);
+        gst_object_unref(src);
+    }
+}
+
+static void killcam_mixer_bin_class_init(KillcamMixerBinClass *klass) {
+    GstElementClass *ec = GST_ELEMENT_CLASS(klass);
+    gst_element_class_set_static_metadata(ec, "Killcam audio mixer", "Generic/Audio",
+                                          "Mixes clip audio sources with per-track mute", "Killcam");
+    gst_element_class_add_static_pad_template(ec, &killcam_mixer_sink_template);
+    ec->request_new_pad = killcam_mixer_bin_request_new_pad;
+    ec->release_pad = killcam_mixer_bin_release_pad;
+}
+
 static GstElement *g_pipeline = NULL;
 static GstElement *g_sink = NULL;
-static GstElement *g_mixer = NULL;
+static KillcamMixerBin *g_mixer_bin = NULL;
 static uint8_t *g_pending = NULL;
 static size_t g_pending_len = 0;
 static uint32_t g_frame_w = 0, g_frame_h = 0;
@@ -24,17 +156,17 @@ static int g_mute_discord = 0;
 void killcam_video_close(void);
 
 static void apply_audio_mix(void) {
-    if (!g_pipeline) return;
+    if (!g_pipeline || !g_mixer_bin) return;
     int n_audio = 0;
     g_object_get(g_pipeline, "n-audio", &n_audio, NULL);
     if (n_audio <= 0) return;
+    if (n_audio > KILLCAM_MAX_AUDIO_STREAMS) n_audio = KILLCAM_MAX_AUDIO_STREAMS;
     int has_sources = g_mix_idx >= 0 && n_audio > 1
         && (g_mic_idx >= 0 || g_game_idx >= 0 || g_discord_idx >= 0);
     double scale = has_sources ? 1.0 / (double)(n_audio - 1) : 1.0;
     int mix_stream = g_mix_idx >= 0 ? g_mix_idx : 0;
     for (int i = 0; i < n_audio; i++) {
-        GstPad *pad = NULL;
-        g_signal_emit_by_name(g_pipeline, "get-audio-pad", i, &pad);
+        GstPad *pad = g_mixer_bin->mixer_pads[i];
         if (!pad) continue;
         gboolean mute = FALSE;
         double volume = 1.0;
@@ -56,7 +188,6 @@ static void apply_audio_mix(void) {
         if (g_object_class_find_property(G_OBJECT_GET_CLASS(pad), "volume")) {
             g_object_set(pad, "volume", volume, NULL);
         }
-        gst_object_unref(pad);
     }
 }
 
@@ -118,17 +249,17 @@ int32_t killcam_video_open(const uint8_t *path, size_t len) {
         g_free(uri);
         return 0;
     }
-    GstElement *mixer = gst_element_factory_make("audiomixer", "killcam_mixer");
-    if (mixer) {
-        g_mixer = GST_ELEMENT(gst_object_ref_sink(mixer));
-    }
     GstElement *sink = gst_element_factory_make("appsink", "killcam_sink");
     if (!sink) {
-        if (g_mixer) { gst_object_unref(g_mixer); g_mixer = NULL; }
         gst_object_unref(g_pipeline);
         g_pipeline = NULL;
         g_free(uri);
         return 0;
+    }
+    g_type_ensure(killcam_mixer_bin_get_type());
+    g_mixer_bin = (KillcamMixerBin *)gst_object_ref_sink(g_object_new(killcam_mixer_bin_get_type(), NULL));
+    if (!g_mixer_bin || !g_mixer_bin->mixer) {
+        if (g_mixer_bin) { gst_object_unref(g_mixer_bin); g_mixer_bin = NULL; }
     }
     gst_object_ref_sink(sink);
     GstCaps *caps = gst_caps_from_string("video/x-raw,format=RGBA");
@@ -137,7 +268,7 @@ int32_t killcam_video_open(const uint8_t *path, size_t len) {
     gst_caps_unref(caps);
     gint play_flags = 0x1 | 0x2 | 0x10;
     g_object_set(g_pipeline, "uri", uri, "video-sink", sink, "flags", play_flags, NULL);
-    if (g_mixer) g_object_set(g_pipeline, "audio-stream-combiner", g_mixer, NULL);
+    if (g_mixer_bin) g_object_set(g_pipeline, "audio-stream-combiner", g_mixer_bin, NULL);
     g_free(uri);
     g_sink = sink;
     g_mix_idx = -1;
@@ -175,9 +306,9 @@ void killcam_video_close(void) {
         gst_object_unref(g_pipeline);
         g_pipeline = NULL;
     }
-    if (g_mixer) {
-        gst_object_unref(g_mixer);
-        g_mixer = NULL;
+    if (g_mixer_bin) {
+        gst_object_unref(g_mixer_bin);
+        g_mixer_bin = NULL;
     }
     if (g_sink) {
         gst_object_unref(g_sink);
