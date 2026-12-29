@@ -63,7 +63,15 @@ done
 "$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["healthy"] and d["recording"], d'
 "$CTL" save
 "$CTL" save
+i=0
+while [ "$i" -lt 150 ]; do
+  count="$("$CTL" list | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+  [ "$count" = 2 ] && break
+  sleep 0.1
+  i=$((i + 1))
+done
 "$CTL" list | python3 -c 'import json,sys; ds=json.load(sys.stdin); assert len(ds)==2, len(ds)'
+"$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["saving"] and not d["last_clip_error"], d'
 id="$("$CTL" list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')"
 "$CTL" update "$id" "My Clip" "Helldivers 2" "fun, coop, fun" |
   python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["title"]=="My Clip" and d["game"]=="Helldivers 2" and d["tags"]==["fun","coop"], d'

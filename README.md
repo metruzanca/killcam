@@ -8,16 +8,16 @@ This repository replaces the Rust Outtakes implementation. On-disk formats, file
 
 Ported and tested in Blood:
 
-- `killcamd` daemon with Unix-socket JSON IPC, auto-restarting recorder supervision, queued save handling, game tag detection, `ffprobe` metadata, exact trims with NVENC then libx264 fallback, derived Mix track, thumbnails, versions, restore, delete, reveal, settings, S3 SigV4 signing and upload, sound chime, evdev hotkey polling, autostart file, and audio device/stream listing.
+- `killcamd` daemon with Unix-socket JSON IPC, auto-restarting recorder supervision, concurrent background clip saves, game tag detection, `ffprobe` metadata, exact trims with NVENC then libx264 fallback, derived Mix track, thumbnails, versions, restore, delete, reveal, settings, S3 SigV4 signing and upload, sound chime, evdev hotkey polling, autostart file, and audio device/stream listing.
 - `killcamctl` CLI for every daemon method.
 - Core domain modules with parity tests: config and secrets, sidecar library, clip naming and timestamps, tags, game list, audio track builder, ffmpeg arguments, share presets, S3 SigV4.
 - Native `pkg/ui` window (`killcam`) with a thumbnail clip grid, in-app clip modal, metadata and tag editing, always-visible draggable trim handles, versions and restore, share/upload status, delete confirmations, grouped settings cards, live 500 ms polling, and a draggable topbar that moves the window under X11 and Wayland.
 - Native UI and daemon build in the Nix shell with a vendored `pkg/ui` snapshot and `wgpu-native`.
 - `share-proxy`: Blood HTTP service with SigV4 presigned GET/HEAD, Range forwarding, key validation, and prefix restriction. Responses are buffered up to `PROXY_MAX_BYTES` (default 512 MiB).
 - Embedded GStreamer video playback in the clip modal with Play/Pause, draggable seek and trim timeline, position display, and automatic reload when the active clip version changes.
-- Tray icon via StatusNotifierItem with Open Killcam, Save clip now, Quit, and live tooltip status.
+- Bare StatusNotifierItem tray icon with Open Killcam, Save clip now, Quit, live tooltip status, and a red icon while clips are saving. The tray owns app lifetime: closing the window keeps recording, reopening from the tray shows it again, and Quit closes both daemon and window.
 
-Known simplifications: the daemon runs media jobs synchronously, and `share-proxy` buffers upstream responses instead of streaming them.
+Known simplifications: trim and share media jobs run synchronously in the daemon, and `share-proxy` buffers upstream responses instead of streaming them.
 
 ## Build and run
 

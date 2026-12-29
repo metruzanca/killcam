@@ -6,30 +6,50 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
     let sock = killcam.rpc.socket_path()
     match killcam.rpc.ensure_socket_dir() {
         .Ok(()) => ()
-        .Err(_) => return 1
+        .Err(_) => { close_daemon(move d); return 1 }
     }
     killcam.core.remove_quiet(sock.clone())
-    let listener = try { std.sys.Unix.listen_with_mode(sock.clone(), 8, 0o600)? } catch { _ => return 1 }
+    let listener = try { std.sys.Unix.listen_with_mode(sock.clone(), 8, 0o600)? } catch { _ => { close_daemon(move d); return 1 } }
     let _ = try { std.sys.Net.set_nonblocking(listener, true)?; true } catch { std.sys.IoError { .. } => false }
     let icon = killcam.platform.tray_icon_rgba()
     d.tray = killcam.platform.tray_start(icon, 22, 22)
     let input_fds = killcam.platform.open_input_devices()
     while !d.quit {
+        reap_ui(mut d)
+        reap_saves(mut d)
         check_recorder(mut d)
-        if killcam.platform.poll_hotkey(input_fds, d.cfg.hotkey.key.clone()) && !d.saving {
-            trigger_save(mut d)
+        if killcam.platform.poll_hotkey(input_fds, d.cfg.hotkey.key.clone()) {
+            let _ = trigger_save(mut d)
         }
         let tray_action = killcam.platform.tray_poll()
         if tray_action == 1 {
-            killcam.platform.launch_ui()
+            reap_ui(mut d)
+            if d.ui_child is .None {
+                match killcam.platform.launch_ui() {
+                    .Ok(child) => {
+                        let old = move d.ui_child
+                        match move old {
+                            .None => ()
+                            .Some(old_child) => std.sys.IoChild.abort(move old_child)
+                        }
+                        d.ui_child = .Some(move child)
+                    }
+                    .Err(_) => ()
+                }
+            }
         } else if tray_action == 2 {
-            if !d.saving { trigger_save(mut d) }
+            let _ = trigger_save(mut d)
         } else if tray_action == 4 {
             d.quit = true
         }
+        let saving = d.active_saves.len() > 0u64
+        if saving != d.tray_saving {
+            killcam.platform.tray_set_saving(saving)
+            d.tray_saving = saving
+        }
         let detail = if !d.recorder_error.is_empty() {
             "Recorder error: ${d.recorder_error}"
-        } else if d.saving {
+        } else if saving {
             "Saving clip...".clone()
         } else if d.recorder_pid != 0 && killcam.platform.recorder_alive(d.recorder_pid) {
             "Recording (buffer ready)".clone()
@@ -61,10 +81,25 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
     killcam.platform.close_input_devices(move input_fds)
     std.sys.Net.close_quiet(move listener)
     killcam.core.remove_quiet(sock)
+    close_daemon(move d)
     0
 }
 
 pub fn main() -> u8 {
+    let save_job = ""
+    let is_save_worker = false
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() >= 2u64 && args[0] == "--save-clip" {
+            save_job = args[1].clone()
+            is_save_worker = true
+        }
+    }
+    if is_save_worker {
+        provide { std.sys.Host } {
+            return run_save_child(save_job)
+        }
+    }
     provide { http.Client.Host, killcam.platform.Tray } {
         run_daemon()
     }

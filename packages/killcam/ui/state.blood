@@ -78,6 +78,9 @@ struct AppState {
     error: str = ""
     clipboard_pending: Option<str> = .None
     move_pending: bool = false
+    daemon_up: bool = false
+    daemon_lost: bool = false
+    last_seen_clip_id: str = ""
     thumbs: Map<str, ThumbEntry> = Map.new<str, ThumbEntry>()
     thumb_failed: Set<str> = Set.new<str>()
 
@@ -221,12 +224,20 @@ fn trim_is_valid(s: AppState) -> bool {
 }
 
 fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    let was_up = s.daemon_up
     match killcam.rpc.call(killcam.rpc.request("status")) {
         .Ok(resp) => {
+            s.daemon_up = true
+            s.daemon_lost = false
             if resp.ok {
                 let st: Option<killcam.rpc.Status> = try { Option.Some(std.json.decode<killcam.rpc.Status>(resp.result)?) } catch { _ => Option.None }
                 if st is .Some(v) {
+                    let next_id = v.last_clip_id.clone()
                     s.status = v
+                    if was_up && !next_id.is_empty() && next_id != s.last_seen_clip_id {
+                        set_message(mut s, "Clip saved")
+                    }
+                    s.last_seen_clip_id = next_id
                 }
             } else {
                 set_error(mut s, resp.error)
@@ -235,6 +246,9 @@ fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net
         .Err(err) => {
             s.status = killcam.rpc.Status {}
             set_error(mut s, err)
+            if was_up {
+                s.daemon_lost = true
+            }
         }
     }
     match killcam.rpc.call(killcam.rpc.request("list_clips")) {
@@ -404,7 +418,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             match killcam.rpc.call(killcam.rpc.request("save_clip")) {
                 .Ok(resp) => {
                     if resp.ok {
-                        set_message(mut s, "Clip saved")
+                        set_message(mut s, "Saving clip...")
                     } else {
                         set_error(mut s, resp.error)
                     }

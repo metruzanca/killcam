@@ -248,6 +248,17 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
 }
 
 fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, killcam.platform.Video } {
+    match killcam.rpc.ensure_socket_dir() {
+        .Ok(()) => ()
+        .Err(_) => return 1
+    }
+    let lock_dir = try { std.path.parent(killcam.rpc.socket_path())? } catch { _ => return 1 }
+    let maybe_lock: Option<std.sys.Fs.Lock> = try { std.sys.Fs.try_lock_path(std.path.join(lock_dir, "ui.lock"))? } catch { std.sys.IoError { .. } => Option.None }
+    let lock = match maybe_lock {
+        .Some(v) => v
+        .None => return 0u8
+    }
+    defer std.sys.Fs.Lock.release(move lock)
     let s = AppState {}
     if killcam.rpc.call(killcam.rpc.request("status")) is .Err(_) {
         killcam.platform.launch_daemon()
@@ -307,6 +318,9 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net,
                 .On { slot, msg } => {
                     let sink = r.begin_on_any(slot)
                     handle_msg(mut s, msg)
+                    if s.daemon_lost {
+                        r.request_quit()
+                    }
                     pump = r.end_on_any(slot, move sink)
                 }
                 .ShellChange { .. } => {
