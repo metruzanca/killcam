@@ -1,0 +1,112 @@
+namespace killcam.gui
+
+pub const TIMELINE_HEIGHT: f32 = 54.0
+pub const TIMELINE_INSET: f32 = 16.0
+const TRIM_HANDLE_HIT: f32 = 0.035
+
+fn timeline_clamp_ratio(r: f32) -> f32 {
+    if !std.f32.is_finite(r) { return 0.0 }
+    if r < 0.0 { 0.0 } else if r > 1.0 { 1.0 } else { r }
+}
+
+/// Returns 2 for the start handle, 3 for the end handle, 1 for seeking.
+fn timeline_pick_mode(ratio: f32, start_ratio: f32, end_ratio: f32, hit: f32) -> u8 {
+    let r = timeline_clamp_ratio(ratio)
+    let near_start = r >= start_ratio - hit && r <= start_ratio + hit
+    let near_end = r >= end_ratio - hit && r <= end_ratio + hit
+    if near_start && near_end {
+        let ds = if r >= start_ratio { r - start_ratio } else { start_ratio - r }
+        let de = if r >= end_ratio { r - end_ratio } else { end_ratio - r }
+        if ds <= de { 2u8 } else { 3u8 }
+    } else if near_start {
+        2u8
+    } else if near_end {
+        3u8
+    } else {
+        1u8
+    }
+}
+
+fn ratio_to_seconds(ratio: f32, duration: f64) -> f64 {
+    timeline_clamp_ratio(ratio).to_f64() * duration
+}
+
+fn handle_timeline_down(mut s: AppState, ratio: f32) needs { killcam.platform.Video } {
+    let dur = modal_duration(s)
+    if dur <= 0.0 { return }
+    let start_ratio = (s.trim_start_sec / dur).to_f32()
+    let end_ratio = (s.trim_end_sec / dur).to_f32()
+    let mode = timeline_pick_mode(ratio, start_ratio, end_ratio, TRIM_HANDLE_HIT)
+    s.trim_drag_mode = mode
+    if mode == 1 {
+        let secs = ratio_to_seconds(ratio, dur)
+        killcam.platform.video_seek_ms((secs * 1000.0).to_u64())
+        s.video_pos_ms = (secs * 1000.0).to_i64()
+    } else if mode == 2 {
+        let secs = ratio_to_seconds(ratio, dur)
+        s.trim_start_sec = killcam.core.clamp_trim_start(secs, s.trim_end_sec, dur)
+        let target = if s.trim_start_sec > 0.0 { (s.trim_start_sec * 1000.0).to_u64() } else { 0u64 }
+        killcam.platform.video_seek_ms(target)
+        s.video_pos_ms = target.to_i64()
+    } else {
+        let secs = ratio_to_seconds(ratio, dur)
+        s.trim_end_sec = killcam.core.clamp_trim_end(secs, s.trim_start_sec, dur)
+        let target = (s.trim_end_sec * 1000.0).to_u64()
+        killcam.platform.video_seek_ms(target)
+        s.video_pos_ms = target.to_i64()
+    }
+}
+
+fn handle_timeline_move(mut s: AppState, ratio: f32) needs { killcam.platform.Video } {
+    let dur = modal_duration(s)
+    if dur <= 0.0 || s.trim_drag_mode == 0 { return }
+    if s.trim_drag_mode == 1 {
+        let secs = ratio_to_seconds(ratio, dur)
+        killcam.platform.video_seek_ms((secs * 1000.0).to_u64())
+        s.video_pos_ms = (secs * 1000.0).to_i64()
+    } else if s.trim_drag_mode == 2 {
+        let secs = ratio_to_seconds(ratio, dur)
+        s.trim_start_sec = killcam.core.clamp_trim_start(secs, s.trim_end_sec, dur)
+        killcam.platform.video_seek_ms((s.trim_start_sec * 1000.0).to_u64())
+        s.video_pos_ms = (s.trim_start_sec * 1000.0).to_i64()
+    } else if s.trim_drag_mode == 3 {
+        let secs = ratio_to_seconds(ratio, dur)
+        s.trim_end_sec = killcam.core.clamp_trim_end(secs, s.trim_start_sec, dur)
+        killcam.platform.video_seek_ms((s.trim_end_sec * 1000.0).to_u64())
+        s.video_pos_ms = (s.trim_end_sec * 1000.0).to_i64()
+    }
+}
+
+fn draw_timeline(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, width: f32) {
+    let dur = modal_duration(s)
+    let track_st = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0 })
+    v.canvas_styled("timeline_canvas", ui.Size { w: width, h: TIMELINE_HEIGHT }, track_st, |mut c, _| {
+        let cy = TIMELINE_HEIGHT * 0.5
+        let x0 = TIMELINE_INSET
+        let x1 = width - TIMELINE_INSET
+        let track = ui.canvas.StrokeStyle { width: 6.0, ink: t.border, caps: ui.CAP_ROUND }
+        c.line(ui.canvas.Pt.new(x0, cy), ui.canvas.Pt.new(x1, cy), track)
+        if dur > 0.0 {
+            let sx = x0 + ((s.trim_start_sec / dur).to_f32() * (x1 - x0))
+            let ex = x0 + ((s.trim_end_sec / dur).to_f32() * (x1 - x0))
+            let px = x0 + ((s.video_pos_ms.to_f64() / 1000.0 / dur).to_f32() * (x1 - x0))
+            let sel = ui.canvas.StrokeStyle { width: 8.0, ink: t.accent, caps: ui.CAP_ROUND }
+            if ex > sx {
+                c.line(ui.canvas.Pt.new(sx, cy), ui.canvas.Pt.new(ex, cy), sel)
+            }
+            let play = ui.canvas.StrokeStyle { width: 2.0, ink: t.text, caps: ui.CAP_ROUND }
+            let pxc = if px < x0 { x0 } else if px > x1 { x1 } else { px }
+            c.line(ui.canvas.Pt.new(pxc, cy - 20.0), ui.canvas.Pt.new(pxc, cy + 20.0), play)
+            let handle = ui.canvas.StrokeStyle { width: 10.0, ink: t.text, caps: ui.CAP_ROUND }
+            c.line(ui.canvas.Pt.new(sx, cy - 14.0), ui.canvas.Pt.new(sx, cy + 14.0), handle)
+            c.line(ui.canvas.Pt.new(ex, cy - 14.0), ui.canvas.Pt.new(ex, cy + 14.0), handle)
+        }
+    })
+    v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+        match ev.kind {
+            .Start => .Some(Msg.TimelineDown(ev.ratio_x()))
+            .Move => .Some(Msg.TimelineMove(ev.ratio_x()))
+            .End | .Cancel => .Some(Msg.TimelineUp)
+        }
+    })
+}

@@ -6,6 +6,7 @@ Package {
     test_caps: [.Fs, .Process, .Env, .Stdio, .Clock, .Random, .Scheduler, .Net]
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "image", source: .Blood }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.app", allow_ffi: true }
     ]

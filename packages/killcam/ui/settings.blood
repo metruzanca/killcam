@@ -1,0 +1,94 @@
+namespace killcam.gui
+
+fn draw_settings_page(s: AppState, mut v: ui.View<Msg>, t: ui.Theme) {
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let section_st = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let label_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    v.col("settings_page", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.row("settings_header", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("settings_title", "Settings", heading_st)
+            v.space()
+            ghost_button(mut v, "reload_settings", "Reload", Msg.ReloadSettings, false)
+            primary_button(mut v, "save_settings", "Save settings", Msg.SaveSettings, false)
+        }
+        v.scroll("settings_scroll", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }, |mut v| {
+            ui.kit.card_toned(mut v, "card_recording", .Default, .Dark) { mut v =>
+                v.col("recording_body", ui.Box { w: .Fill, gap: 12.0 }, |mut v| {
+                    v.text("h", "Recording", section_st)
+                    v.grid("rec_grid", ui.Box { w: .Fill, gap: 12.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
+                        labeled_field(mut v, FIELD_DISPLAY, "f_display", "Display", s.display, .Fill, label_st)
+                        labeled_field(mut v, FIELD_FPS, "f_fps", "FPS", s.fps, .Fill, label_st)
+                        labeled_field(mut v, FIELD_BUFFER, "f_buffer", "Replay buffer (seconds)", s.buffer_secs, .Fill, label_st)
+                        labeled_field(mut v, FIELD_CLIP, "f_clip", "Clip length (seconds)", s.clip_secs, .Fill, label_st)
+                        labeled_field(mut v, FIELD_OUTPUT, "f_output", "Clips folder", s.output_dir, .Fill, label_st)
+                        labeled_field(mut v, FIELD_HOTKEY, "f_hotkey", "Hotkey", s.hotkey, .Fill, label_st)
+                    })
+                })
+            }
+            ui.kit.card_toned(mut v, "card_audio", .Default, .Dark) { mut v =>
+                v.col("audio_body", ui.Box { w: .Fill, gap: 12.0 }, |mut v| {
+                    v.text("h", "Audio", section_st)
+                    v.grid("audio_toggles", ui.Box { w: .Fill, gap: 12.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
+                        ui.kit.switch(mut v, "sw_mic", "Microphone track", s.base_cfg.audio.mic_enabled, Msg.ToggleMic, .Dark)
+                        ui.kit.switch(mut v, "sw_game", "Game audio track", s.base_cfg.audio.game_enabled, Msg.ToggleGame, .Dark)
+                        ui.kit.switch(mut v, "sw_discord", "Discord track", s.base_cfg.audio.discord_enabled, Msg.ToggleDiscord, .Dark)
+                    })
+                    v.grid("audio_grid", ui.Box { w: .Fill, gap: 12.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
+                        labeled_field(mut v, FIELD_MIC_DEVICE, "f_micdev", "Microphone device (blank = default input)", s.mic_device, .Fill, label_st)
+                        labeled_field(mut v, FIELD_DISCORD_APP, "f_dapp", "Discord application name", s.discord_app, .Fill, label_st)
+                        labeled_field(mut v, FIELD_EXCLUSIONS, "f_excl", "Excluded app names (comma separated)", s.exclusions, .Fill, label_st)
+                        labeled_field(mut v, FIELD_EXTRAS, "f_extras", "Extra tracks (Name=app; Name2=app2)", s.extras, .Fill, label_st)
+                    })
+                    v.text("audio_hint", "The Game track records every app except the excluded list. Discord voice is captured separately.", muted_st)
+                    if s.audio_devices.len() > 0 {
+                        let devs = "Detected devices:"
+                        for d in s.audio_devices {
+                            devs.push("  ${d.name} (${d.description})")
+                        }
+                        v.text("devices", devs, muted_st)
+                    }
+                    if s.app_streams.len() > 0 {
+                        v.text("streams", "Active app streams: ${std.text.join(s.app_streams, ", ")}", muted_st)
+                    }
+                })
+            }
+            ui.kit.card_toned(mut v, "card_sound", .Default, .Dark) { mut v =>
+                v.col("sound_body", ui.Box { w: .Fill, gap: 12.0 }, |mut v| {
+                    v.text("h", "Sound and startup", section_st)
+                    v.grid("sound_grid", ui.Box { w: .Fill, gap: 12.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
+                        ui.kit.switch(mut v, "sw_sound", "Clip saved chime", s.base_cfg.sound.enabled, Msg.ToggleSound, .Dark)
+                        ui.kit.switch(mut v, "sw_autostart", "Start daemon at login", s.base_cfg.autostart, Msg.ToggleAutostart, .Dark)
+                        labeled_field(mut v, FIELD_SOUND_VOLUME, "f_vol", "Chime volume (0.0 - 1.0)", s.sound_volume, .Fill, label_st)
+                    })
+                })
+            }
+            ui.kit.card_toned(mut v, "card_games", .Default, .Dark) { mut v =>
+                v.col("games_body", ui.Box { w: .Fill, gap: 10.0 }, |mut v| {
+                    v.text("h", "Game list", section_st)
+                    v.text("hint", "Add custom games as Name | match1, match2; Name2 | match3", muted_st)
+                    labeled_field(mut v, FIELD_CUSTOM_GAMES, "f_games", "Custom games", s.custom_games, .Fill, label_st)
+                })
+            }
+            ui.kit.card_toned(mut v, "card_s3", .Default, .Dark) { mut v =>
+                v.col("s3_body", ui.Box { w: .Fill, gap: 12.0 }, |mut v| {
+                    v.text("h", "S3 sharing", section_st)
+                    v.grid("s3_grid", ui.Box { w: .Fill, gap: 12.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
+                        labeled_field(mut v, FIELD_S3_ENDPOINT, "f_ep", "Endpoint URL", s.s3_endpoint, .Fill, label_st)
+                        labeled_field(mut v, FIELD_S3_REGION, "f_reg", "Region", s.s3_region, .Fill, label_st)
+                        labeled_field(mut v, FIELD_S3_BUCKET, "f_bucket", "Bucket", s.s3_bucket, .Fill, label_st)
+                        labeled_field(mut v, FIELD_S3_PREFIX, "f_prefix", "Key prefix", s.s3_prefix, .Fill, label_st)
+                        labeled_field(mut v, FIELD_S3_PUBLIC, "f_pub", "Public base URL", s.s3_public, .Fill, label_st)
+                        labeled_field(mut v, FIELD_S3_ACCESS, "f_access", "Access key", s.s3_access, .Fill, label_st)
+                        labeled_field(mut v, FIELD_S3_SECRET, "f_secret", "Secret key", s.s3_secret, .Fill, label_st)
+                        v.col("path_style", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                            v.text("lbl", "Bucket URL style", label_st)
+                            ui.kit.switch_compact(mut v, "sw_path", "Path-style URLs", s.base_cfg.share.s3.path_style, Msg.TogglePathStyle, .Dark)
+                        }
+                    })
+                    v.text("s3_hint", "Links use the public base URL plus the uploaded object key. Use a public bucket or the share proxy.", muted_st)
+                })
+            }
+        })
+    }
+}

@@ -1,0 +1,45 @@
+namespace killcam.gui
+
+pub const MODAL_WIDTH: f32 = 800.0
+pub const MODAL_PAD: f32 = 20.0
+pub const MODAL_CONTENT_W: f32 = 760.0
+pub const VIDEO_H: f32 = 427.5
+
+fn labeled_field(mut v: ui.View<Msg>, id: u64, key: str, label: str, value: str, width: ui.Sizing, label_st: ui.StyleId) {
+    v.col(key, ui.Box { w: width, gap: 2.0 }) { mut v =>
+        v.text("lbl", label, label_st)
+        v.field("f", label, value, ui.FieldSpec { w: .Fill }, |move x| Msg.SetText(id, move x))
+    }
+}
+
+fn primary_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Primary, disabled }, .Dark, msg)
+}
+
+fn secondary_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Secondary, disabled }, .Dark, msg)
+}
+
+fn ghost_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Ghost, disabled }, .Dark, msg)
+}
+
+fn danger_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Danger, disabled }, .Dark, msg)
+}
+
+fn small_primary_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Primary, size: .Sm, disabled }, .Dark, msg)
+}
+
+fn small_secondary_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, disabled }, .Dark, msg)
+}
+
+fn small_ghost_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, disabled }, .Dark, msg)
+}
+
+fn small_danger_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg, disabled: bool) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Danger, size: .Sm, disabled }, .Dark, msg)
+}

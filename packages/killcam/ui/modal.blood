@@ -1,0 +1,140 @@
+namespace killcam.gui
+
+fn draw_modal_share(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: ui.Theme, heading_st: ui.StyleId, muted_st: ui.StyleId) {
+    v.text("share_h", "Share & upload", heading_st)
+    let preset = preset_at(s.share_preset)
+    let rec = share_record(clip, preset)
+    v.row("share_row", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+        ui.kit.segments(mut v, "presets", ["Good 1080p", "Small 720p", "Original"], s.share_preset, 300.0, .Dark, |ix| Msg.SharePreset(ix))
+        v.space()
+        let uploading = match rec {
+            .Some(r) => r.status == "encoding" || r.status == "uploading"
+            .None => false
+        }
+        let btn_label = if uploading { "Uploading..." } else { "Upload" }
+        primary_button(mut v, "upload", btn_label, Msg.ShareClip, uploading)
+    }
+    if rec is .Some(r) {
+        if !r.error.is_empty() {
+            v.text("share_err", "Error: ${r.error}", muted_st)
+        } else if !r.status.is_empty() {
+            v.text("share_status", "Status: ${r.status}", muted_st)
+        }
+        if !r.url.is_empty() {
+            v.row("url_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.text("url", r.url.clone(), muted_st)
+                v.space()
+                small_secondary_button(mut v, "copy_modal", "Copy link", Msg.CopyLink(r.url.clone()), false)
+            }
+        }
+    }
+}
+
+fn draw_modal_versions(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, heading_st: ui.StyleId, muted_st: ui.StyleId) {
+    v.text("versions_h", "Versions", heading_st)
+    let vi: u64 = 0
+    for ver in clip.versions {
+        let is_active = ver.file == clip.active_file
+        v.row_ix(vi, ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            let suffix = if is_active { "  (active)" } else { "" }
+            v.text("v_label", "${ver.file}${suffix}  ${ver.kind}", muted_st)
+            v.space()
+            if !is_active {
+                small_secondary_button(mut v, "restore", "Restore", Msg.Restore(ver.file.clone()), false)
+            }
+        }
+        vi += 1
+    }
+}
+
+fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: ui.Theme) {
+    let scrim = ui.Color.srgb(0u8, 0u8, 0u8, 0.62)
+    let stack_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim) })
+    let heading_st = v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let section_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let label_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let panel_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(t.bg)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: 14.0
+        pad: ui.Insets.all(MODAL_PAD)
+    })
+    v.stack("modal_overlay", ui.Box { w: .Fill, h: .Fill, style: stack_st }, |mut v| {
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(Msg.CloseModal)
+        v.decorative()
+        v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(16.0) }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(MODAL_WIDTH), h: .Fill, gap: 8.0, style: panel_st }) { mut v =>
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseModal)
+                v.row("header", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                    let title_text = if s.title.is_empty() { clip.id.clone() } else { s.title.clone() }
+                    v.text("title", title_text, title_st)
+                    let game = if s.game.is_empty() { clip.id.clone() } else { s.game.clone() }
+                    v.text("meta", "${game}  ${format_clip_date(clip.created_at.clone())}", muted_st)
+                    v.space()
+                    small_ghost_button(mut v, "close", "Close", Msg.CloseModal, false)
+                }
+                if !s.video_error.is_empty() {
+                    v.text("video_error", "Video: ${s.video_error}", muted_st)
+                }
+                if s.video_image is .Some(img) {
+                    v.image("video", ui.Size { w: MODAL_CONTENT_W, h: VIDEO_H }, img)
+                } else {
+                    let ph_st = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0 })
+                    v.col("video_ph", ui.Box { w: .Fixed(MODAL_CONTENT_W), h: .Fixed(VIDEO_H), align: .Center, justify: .Center, style: ph_st }) { mut v =>
+                        v.text("ph_text", "Loading video...", muted_st)
+                    }
+                }
+                draw_timeline(s, mut v, t, MODAL_CONTENT_W)
+                v.row("controls", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    let play_label = if s.video_playing { "Pause" } else { "Play" }
+                    primary_button(mut v, "play", play_label, Msg.TogglePlay, s.video_loaded_path.is_empty())
+                    let dur_ms = if s.video_duration_ms > 0 { s.video_duration_ms } else { (modal_duration(s) * 1000.0).to_i64() }
+                    let time_text = "${killcam.core.format_timestamp(s.video_pos_ms.to_f64() / 1000.0)} / ${killcam.core.format_timestamp(dur_ms.to_f64() / 1000.0)}"
+                    v.text("time", time_text, muted_st)
+                    if trim_is_dirty(s) {
+                        let range_text = "${killcam.core.format_timestamp(s.trim_start_sec)} - ${killcam.core.format_timestamp(s.trim_end_sec)}"
+                        v.text("trim_range", range_text, muted_st)
+                        v.space()
+                        small_ghost_button(mut v, "reset_trim", "Reset", Msg.ResetTrim, false)
+                        small_primary_button(mut v, "trim", "Trim clip", Msg.TrimClip, !trim_is_valid(s))
+                    }
+                }
+                v.scroll("modal_scroll", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+                    v.col("modal_content", ui.Box { w: .Fill, gap: 10.0 }, |mut v| {
+                        v.row("details_header", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                            v.text("details_h", "Details", section_st)
+                            v.space()
+                            secondary_button(mut v, "update", "Update", Msg.UpdateClip, false)
+                        }
+                        v.grid("details_grid", ui.Box { w: .Fill, gap: 10.0 }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
+                            labeled_field(mut v, FIELD_TITLE, "f_title", "Title", s.title, .Fill, label_st)
+                            labeled_field(mut v, FIELD_GAME, "f_game", "Game", s.game, .Fill, label_st)
+                            labeled_field(mut v, FIELD_TAGS, "f_tags", "Tags (comma separated)", s.tags, .Fill, label_st)
+                        })
+                        ui.kit.divider_h(mut v, "d_share", .Dark)
+                        draw_modal_share(s, mut v, clip.clone(), t, section_st, muted_st)
+                        ui.kit.divider_h(mut v, "d_versions", .Dark)
+                        draw_modal_versions(s, mut v, clip, section_st, muted_st)
+                        ui.kit.divider_h(mut v, "d_actions", .Dark)
+                        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                            secondary_button(mut v, "reveal", "Open folder", Msg.Reveal, false)
+                            v.space()
+                            if s.modal_confirm_delete {
+                                small_danger_button(mut v, "confirm_del", "Confirm delete", Msg.ConfirmDelete, false)
+                                small_ghost_button(mut v, "cancel_del", "Cancel", Msg.CancelDelete, false)
+                            } else {
+                                small_danger_button(mut v, "delete", "Delete clip", Msg.AskDelete, false)
+                            }
+                        }
+                    })
+                })
+            }
+        }
+    })
+}

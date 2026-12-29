@@ -1,0 +1,561 @@
+namespace killcam.gui
+
+@derive(Copy, Eq)
+enum Page { Clips, Settings }
+
+// Field identifiers used by Msg.SetText.
+pub const FIELD_TITLE: u64 = 0u64
+pub const FIELD_GAME: u64 = 1u64
+pub const FIELD_TAGS: u64 = 2u64
+pub const FIELD_FPS: u64 = 10u64
+pub const FIELD_BUFFER: u64 = 11u64
+pub const FIELD_CLIP: u64 = 12u64
+pub const FIELD_DISPLAY: u64 = 13u64
+pub const FIELD_HOTKEY: u64 = 14u64
+pub const FIELD_OUTPUT: u64 = 15u64
+pub const FIELD_MIC_DEVICE: u64 = 16u64
+pub const FIELD_EXCLUSIONS: u64 = 17u64
+pub const FIELD_DISCORD_APP: u64 = 18u64
+pub const FIELD_EXTRAS: u64 = 19u64
+pub const FIELD_SOUND_VOLUME: u64 = 20u64
+pub const FIELD_CUSTOM_GAMES: u64 = 21u64
+pub const FIELD_S3_ENDPOINT: u64 = 22u64
+pub const FIELD_S3_REGION: u64 = 23u64
+pub const FIELD_S3_BUCKET: u64 = 24u64
+pub const FIELD_S3_PREFIX: u64 = 25u64
+pub const FIELD_S3_PUBLIC: u64 = 26u64
+pub const FIELD_S3_ACCESS: u64 = 27u64
+pub const FIELD_S3_SECRET: u64 = 28u64
+
+enum Msg {
+    Poll
+    Page(u64)
+    SaveClip
+    Reload
+    OpenClip(str)
+    CloseModal
+    CopyLink(str)
+    AskCardDelete(str)
+    ConfirmCardDelete(str)
+    CancelCardDelete
+    SetText(u64, str)
+    UpdateClip
+    TimelineDown(f32)
+    TimelineMove(f32)
+    TimelineUp
+    ResetTrim
+    TrimClip
+    Restore(str)
+    SharePreset(u64)
+    ShareClip
+    Reveal
+    AskDelete
+    ConfirmDelete
+    CancelDelete
+    ReloadSettings
+    SaveSettings
+    ToggleMic
+    ToggleGame
+    ToggleDiscord
+    ToggleSound
+    ToggleAutostart
+    TogglePathStyle
+    VideoTick
+    TogglePlay
+    WindowDragStart
+}
+
+struct ThumbEntry {
+    path: str
+    image: ui.ImageId
+}
+
+struct AppState {
+    page: u64 = 0
+    status: killcam.rpc.Status = killcam.rpc.Status {}
+    clips: Vec<killcam.core.ClipView> = []
+    message: str = ""
+    error: str = ""
+    clipboard_pending: Option<str> = .None
+    move_pending: bool = false
+    thumbs: Map<str, ThumbEntry> = Map.new<str, ThumbEntry>()
+    thumb_failed: Set<str> = Set.new<str>()
+
+    // Modal state
+    modal_id: str = ""
+    title: str = ""
+    game: str = ""
+    tags: str = ""
+    trim_start_sec: f64 = 0.0
+    trim_end_sec: f64 = 0.0
+    trim_drag_mode: u8 = 0
+    share_preset: u64 = 0
+    modal_confirm_delete: bool = false
+    card_confirm_delete: str = ""
+
+    // Video
+    video_loaded_path: str = ""
+    video_image: Option<ui.ImageId> = .None
+    video_frame: Vec<u8> = []
+    video_w: u64 = 0
+    video_h: u64 = 0
+    video_playing: bool = false
+    video_pos_ms: i64 = 0
+    video_duration_ms: i64 = 0
+    video_error: str = ""
+    ui_tick: u64 = 0
+
+    // Settings
+    settings_loaded: bool = false
+    base_cfg: killcam.core.Config = killcam.core.Config {}
+    fps: str = "60"
+    buffer_secs: str = "120"
+    clip_secs: str = "30"
+    display: str = "screen"
+    hotkey: str = "F9"
+    output_dir: str = ""
+    mic_device: str = ""
+    exclusions: str = ""
+    discord_app: str = "discord"
+    extras: str = ""
+    custom_games: str = ""
+    sound_volume: str = "0.80"
+    s3_endpoint: str = ""
+    s3_region: str = "us-east-1"
+    s3_bucket: str = ""
+    s3_prefix: str = ""
+    s3_public: str = ""
+    s3_access: str = ""
+    s3_secret: str = ""
+    audio_devices: Vec<killcam.rpc.AudioDevice> = []
+    app_streams: Vec<str> = []
+}
+
+fn preset_at(ix: u64) -> str {
+    match ix {
+        0 => "good"
+        1 => "small"
+        _ => "original"
+    }
+}
+
+fn preset_label(ix: u64) -> str {
+    match ix {
+        0 => "Good 1080p"
+        1 => "Small 720p"
+        _ => "Original"
+    }
+}
+
+fn set_error(mut s: AppState, move msg: str) {
+    s.error = msg
+    s.message = ""
+}
+
+fn set_message(mut s: AppState, move msg: str) {
+    s.message = msg
+    s.error = ""
+}
+
+fn format_clip_date(iso: str) -> str {
+    let t = iso.trim()
+    if t.len() >= 16 && t.byte(10) == 'T' {
+        return "${t[0..10]} ${t[11..16]}"
+    }
+    t.clone()
+}
+
+fn modal_clip(s: AppState) -> Option<killcam.core.ClipView> {
+    if s.modal_id.is_empty() { return .None }
+    for c in s.clips {
+        if c.id == s.modal_id {
+            return .Some(c.clone())
+        }
+    }
+    .None
+}
+
+fn clip_by_id(s: AppState, id: str) -> Option<killcam.core.ClipView> {
+    for c in s.clips {
+        if c.id == id {
+            return .Some(c.clone())
+        }
+    }
+    .None
+}
+
+fn modal_duration(s: AppState) -> f64 {
+    match modal_clip(s) {
+        .Some(c) => if c.duration > 0.0 { c.duration } else { 0.0 }
+        .None => 0.0
+    }
+}
+
+fn first_share_url(clip: killcam.core.ClipView) -> str {
+    for preset in ["good", "small", "original"] {
+        if clip.shares.lookup(preset.clone()) is .Some(rec) {
+            if rec.status == "done" && !rec.url.is_empty() {
+                return rec.url.clone()
+            }
+        }
+    }
+    ""
+}
+
+fn share_record(clip: killcam.core.ClipView, preset: str) -> Option<killcam.core.ShareRecord> {
+    clip.shares.lookup(preset.clone())
+}
+
+fn trim_is_dirty(s: AppState) -> bool {
+    let dur = modal_duration(s)
+    if dur <= 0.0 { return false }
+    s.trim_start_sec > 0.002 || s.trim_end_sec < dur - 0.002
+}
+
+fn trim_is_valid(s: AppState) -> bool {
+    let dur = modal_duration(s)
+    if dur <= 0.0 { return false }
+    let start = if s.trim_start_sec < 0.0 { 0.0 } else { s.trim_start_sec }
+    let end = if s.trim_end_sec > dur { dur } else { s.trim_end_sec }
+    start >= 0.0 && end <= dur && end - start >= killcam.core.MIN_TRIM_SECONDS
+}
+
+fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    match killcam.rpc.call(killcam.rpc.request("status")) {
+        .Ok(resp) => {
+            if resp.ok {
+                let st: Option<killcam.rpc.Status> = try { Option.Some(std.json.decode<killcam.rpc.Status>(resp.result)?) } catch { _ => Option.None }
+                if st is .Some(v) {
+                    s.status = v
+                }
+            } else {
+                set_error(mut s, resp.error)
+            }
+        }
+        .Err(err) => {
+            s.status = killcam.rpc.Status {}
+            set_error(mut s, err)
+        }
+    }
+    match killcam.rpc.call(killcam.rpc.request("list_clips")) {
+        .Ok(resp) => {
+            if resp.ok {
+                let clips: Option<Vec<killcam.core.ClipView>> = try { Option.Some(std.json.decode<Vec<killcam.core.ClipView>>(resp.result)?) } catch { _ => Option.None }
+                if clips is .Some(v) {
+                    s.clips = v
+                    if !s.modal_id.is_empty() && modal_clip(s) is .None {
+                        s.modal_id = ""
+                        s.modal_confirm_delete = false
+                    }
+                }
+            } else {
+                set_error(mut s, resp.error)
+            }
+        }
+        .Err(err) => set_error(mut s, err)
+    }
+}
+
+fn open_modal(mut s: AppState, id: str) {
+    match clip_by_id(s, id.clone()) {
+        .Some(clip) => {
+            s.modal_id = id.clone()
+            s.title = clip.title.clone()
+            s.game = clip.game.clone()
+            s.tags = std.text.join(clip.tags, ", ")
+            s.trim_start_sec = 0.0
+            s.trim_end_sec = clip.duration
+            s.trim_drag_mode = 0
+            s.share_preset = 0
+            s.modal_confirm_delete = false
+            s.video_error = ""
+        }
+        .None => ()
+    }
+}
+
+fn apply_settings_view(mut s: AppState, move view: killcam.rpc.SettingsView) {
+    s.settings_loaded = true
+    s.base_cfg = view.config.clone()
+    s.fps = "${view.config.recording.fps}"
+    s.buffer_secs = "${view.config.recording.buffer_seconds}"
+    s.clip_secs = "${view.config.recording.clip_seconds}"
+    s.display = view.config.recording.display.clone()
+    s.hotkey = view.config.hotkey.key.clone()
+    s.output_dir = view.config.output.directory.clone()
+    s.mic_device = view.config.audio.mic_device.clone()
+    s.exclusions = std.text.join(view.config.audio.exclusions, ", ")
+    s.discord_app = view.config.audio.discord_app.clone()
+    s.extras = killcam.core.format_extra_tracks_inline(view.config.audio.extra_tracks)
+    s.custom_games = killcam.core.format_custom_games_inline(view.config.games.custom)
+    s.sound_volume = std.text.fmt_f64_fixed(view.config.sound.volume, 2)
+    s.s3_endpoint = view.config.share.s3.endpoint.clone()
+    s.s3_region = view.config.share.s3.r#region.clone()
+    s.s3_bucket = view.config.share.s3.bucket.clone()
+    s.s3_prefix = view.config.share.s3.prefix.clone()
+    s.s3_public = view.config.share.s3.public_base_url.clone()
+    s.s3_access = view.s3_access_key.clone()
+    s.s3_secret = view.s3_secret_key.clone()
+    s.audio_devices = view.audio_devices
+    s.app_streams = view.app_streams
+}
+
+fn load_settings(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    match killcam.rpc.call(killcam.rpc.request("get_settings")) {
+        .Ok(resp) => {
+            if !resp.ok {
+                set_error(mut s, resp.error)
+                return
+            }
+            let view: Option<killcam.rpc.SettingsView> = try { Option.Some(std.json.decode<killcam.rpc.SettingsView>(resp.result)?) } catch { _ => Option.None }
+            if view is .Some(v) {
+                apply_settings_view(mut s, v)
+            } else {
+                set_error(mut s, "invalid settings response")
+            }
+        }
+        .Err(err) => set_error(mut s, err)
+    }
+}
+
+fn parse_i64_field(s: AppState, label: str, text: str) -> Result<i64, str> {
+    let value = try { std.num.parse_i64(text.trim())? } catch { _ => return .Err("$label must be a number") }
+    .Ok(value)
+}
+
+fn build_settings_update(s: AppState) -> Result<killcam.rpc.SettingsUpdate, str> {
+    let cfg = s.base_cfg.clone()
+    cfg.recording.fps = parse_i64_field(s, "FPS", s.fps.clone())?
+    cfg.recording.buffer_seconds = parse_i64_field(s, "Buffer seconds", s.buffer_secs.clone())?
+    cfg.recording.clip_seconds = parse_i64_field(s, "Clip seconds", s.clip_secs.clone())?
+    cfg.recording.display = s.display.trim().clone()
+    cfg.hotkey.key = s.hotkey.trim().clone()
+    cfg.output.directory = s.output_dir.trim().clone()
+    cfg.audio.mic_device = s.mic_device.trim().clone()
+    cfg.audio.discord_app = s.discord_app.trim().clone()
+    cfg.audio.exclusions = killcam.core.normalize_names(s.exclusions.split(","))
+    cfg.audio.extra_tracks = killcam.core.parse_extra_tracks_inline(s.extras.clone())?
+    cfg.games.custom = killcam.core.parse_custom_games_inline(s.custom_games.clone())?
+    cfg.sound.volume = try { std.num.parse_f64(s.sound_volume.trim())? } catch { _ => return .Err("sound volume must be a number") }
+    cfg.share.s3.endpoint = s.s3_endpoint.trim().clone()
+    cfg.share.s3.r#region = s.s3_region.trim().clone()
+    cfg.share.s3.bucket = s.s3_bucket.trim().clone()
+    cfg.share.s3.prefix = s.s3_prefix.trim().clone()
+    cfg.share.s3.public_base_url = s.s3_public.trim().clone()
+    let update = killcam.rpc.SettingsUpdate {
+        config: cfg
+        s3_access_key: .Some(s.s3_access.clone())
+        s3_secret_key: .Some(s.s3_secret.clone())
+    }
+    .Ok(update)
+}
+
+fn simple_rpc(mut s: AppState, req: killcam.rpc.RpcRequest, ok_msg: str) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    match killcam.rpc.call(req) {
+        .Ok(resp) => {
+            if resp.ok {
+                set_message(mut s, ok_msg.clone())
+            } else {
+                set_error(mut s, resp.error)
+            }
+        }
+        .Err(err) => set_error(mut s, err)
+    }
+}
+
+fn handle_set_text(mut s: AppState, id: u64, move value: str) {
+    match id {
+        FIELD_TITLE => s.title = value
+        FIELD_GAME => s.game = value
+        FIELD_TAGS => s.tags = value
+        FIELD_FPS => s.fps = value
+        FIELD_BUFFER => s.buffer_secs = value
+        FIELD_CLIP => s.clip_secs = value
+        FIELD_DISPLAY => s.display = value
+        FIELD_HOTKEY => s.hotkey = value
+        FIELD_OUTPUT => s.output_dir = value
+        FIELD_MIC_DEVICE => s.mic_device = value
+        FIELD_EXCLUSIONS => s.exclusions = value
+        FIELD_DISCORD_APP => s.discord_app = value
+        FIELD_EXTRAS => s.extras = value
+        FIELD_SOUND_VOLUME => s.sound_volume = value
+        FIELD_CUSTOM_GAMES => s.custom_games = value
+        FIELD_S3_ENDPOINT => s.s3_endpoint = value
+        FIELD_S3_REGION => s.s3_region = value
+        FIELD_S3_BUCKET => s.s3_bucket = value
+        FIELD_S3_PREFIX => s.s3_prefix = value
+        FIELD_S3_PUBLIC => s.s3_public = value
+        FIELD_S3_ACCESS => s.s3_access = value
+        FIELD_S3_SECRET => s.s3_secret = value
+        _ => ()
+    }
+}
+
+fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix, std.sys.Net, killcam.platform.Video } {
+    match move msg {
+        .Poll => refresh_clips(mut s)
+        .Page(p) => {
+            s.page = p
+            if p == 1 && !s.settings_loaded {
+                load_settings(mut s)
+            }
+        }
+        .SaveClip => {
+            match killcam.rpc.call(killcam.rpc.request("save_clip")) {
+                .Ok(resp) => {
+                    if resp.ok {
+                        set_message(mut s, "Clip saved")
+                    } else {
+                        set_error(mut s, resp.error)
+                    }
+                }
+                .Err(err) => set_error(mut s, err)
+            }
+            refresh_clips(mut s)
+        }
+        .Reload => refresh_clips(mut s)
+        .OpenClip(id) => open_modal(mut s, id)
+        .CloseModal => {
+            s.modal_id = ""
+            s.modal_confirm_delete = false
+            s.trim_drag_mode = 0
+            set_message(mut s, "")
+            set_error(mut s, "")
+        }
+        .CopyLink(url) => {
+            s.clipboard_pending = .Some(url)
+        }
+        .AskCardDelete(id) => s.card_confirm_delete = id
+        .CancelCardDelete => s.card_confirm_delete = ""
+        .ConfirmCardDelete(id) => {
+            if s.card_confirm_delete == id {
+                s.card_confirm_delete = ""
+            }
+            let req = killcam.rpc.RpcRequest { method: "delete_clip".clone(), id_arg: id.clone() }
+            simple_rpc(mut s, req, "Clip deleted")
+            if s.modal_id == id {
+                s.modal_id = ""
+                s.modal_confirm_delete = false
+            }
+            refresh_clips(mut s)
+        }
+        .SetText(id, value) => handle_set_text(mut s, id, move value)
+        .UpdateClip => {
+            let req = killcam.rpc.RpcRequest {
+                method: "update_clip".clone()
+                id_arg: s.modal_id.clone()
+                title: s.title.clone()
+                game: s.game.clone()
+                tags_csv: s.tags.clone()
+            }
+            simple_rpc(mut s, req, "Clip updated")
+            refresh_clips(mut s)
+        }
+        .TimelineDown(ratio) => handle_timeline_down(mut s, ratio)
+        .TimelineMove(ratio) => handle_timeline_move(mut s, ratio)
+        .TimelineUp => s.trim_drag_mode = 0
+        .ResetTrim => {
+            let dur = modal_duration(s)
+            s.trim_start_sec = 0.0
+            s.trim_end_sec = dur
+            s.trim_drag_mode = 0
+        }
+        .TrimClip => {
+            if !trim_is_valid(s) {
+                set_error(mut s, "trim range is too short")
+                return
+            }
+            let req = killcam.rpc.RpcRequest {
+                method: "trim_clip".clone()
+                id_arg: s.modal_id.clone()
+                start: s.trim_start_sec
+                end: s.trim_end_sec
+            }
+            match killcam.rpc.call(req) {
+                .Ok(resp) => {
+                    if resp.ok {
+                        set_message(mut s, "Trim created")
+                    } else {
+                        set_error(mut s, resp.error)
+                    }
+                }
+                .Err(err) => set_error(mut s, err)
+            }
+            refresh_clips(mut s)
+            let dur = modal_duration(s)
+            s.trim_start_sec = 0.0
+            s.trim_end_sec = dur
+            s.trim_drag_mode = 0
+        }
+        .Restore(file) => {
+            let req = killcam.rpc.RpcRequest { method: "restore_version".clone(), id_arg: s.modal_id.clone(), file }
+            simple_rpc(mut s, req, "Version restored")
+            refresh_clips(mut s)
+        }
+        .SharePreset(ix) => s.share_preset = ix
+        .ShareClip => {
+            let req = killcam.rpc.RpcRequest { method: "share_clip".clone(), id_arg: s.modal_id.clone(), preset: preset_at(s.share_preset) }
+            simple_rpc(mut s, req, "Share finished")
+            refresh_clips(mut s)
+        }
+        .Reveal => {
+            let req = killcam.rpc.RpcRequest { method: "reveal_clip".clone(), id_arg: s.modal_id.clone() }
+            simple_rpc(mut s, req, "Opened clip folder")
+        }
+        .AskDelete => s.modal_confirm_delete = true
+        .CancelDelete => s.modal_confirm_delete = false
+        .ConfirmDelete => {
+            let req = killcam.rpc.RpcRequest { method: "delete_clip".clone(), id_arg: s.modal_id.clone() }
+            simple_rpc(mut s, req, "Clip deleted")
+            s.modal_id = ""
+            s.modal_confirm_delete = false
+            refresh_clips(mut s)
+        }
+        .ReloadSettings => load_settings(mut s)
+        .SaveSettings => {
+            match build_settings_update(s) {
+                .Ok(update) => {
+                    let encoded = std.json.encode<killcam.rpc.SettingsUpdate>(update)
+                    let req = killcam.rpc.RpcRequest { method: "set_settings".clone(), settings: encoded }
+                    simple_rpc(mut s, req, "Settings saved")
+                    load_settings(mut s)
+                }
+                .Err(err) => set_error(mut s, err)
+            }
+        }
+        .ToggleMic => s.base_cfg.audio.mic_enabled = !s.base_cfg.audio.mic_enabled
+        .ToggleGame => s.base_cfg.audio.game_enabled = !s.base_cfg.audio.game_enabled
+        .ToggleDiscord => s.base_cfg.audio.discord_enabled = !s.base_cfg.audio.discord_enabled
+        .ToggleSound => s.base_cfg.sound.enabled = !s.base_cfg.sound.enabled
+        .ToggleAutostart => s.base_cfg.autostart = !s.base_cfg.autostart
+        .TogglePathStyle => s.base_cfg.share.s3.path_style = !s.base_cfg.share.s3.path_style
+        .VideoTick => {
+            s.ui_tick += 1
+            if !s.video_loaded_path.is_empty() {
+                let pos = killcam.platform.video_position_ms()
+                if pos >= 0 { s.video_pos_ms = pos }
+                let dur = killcam.platform.video_duration_ms()
+                if dur > 0 { s.video_duration_ms = dur }
+            }
+        }
+        .TogglePlay => {
+            if !s.video_loaded_path.is_empty() {
+                s.video_playing = !s.video_playing
+                if s.video_playing { killcam.platform.video_play() } else { killcam.platform.video_pause() }
+            }
+        }
+        .WindowDragStart => s.move_pending = true
+    }
+}
+
+test "clip date formatting" {
+    assert format_clip_date("2026-12-29T13:45:12Z") == "2026-12-29 13:45"
+    assert format_clip_date("") == ""
+}
+
+test "timeline hit testing picks nearest handle" {
+    assert timeline_pick_mode(0.02, 0.0, 1.0, 0.04) == 2u8
+    assert timeline_pick_mode(0.97, 0.0, 1.0, 0.04) == 3u8
+    assert timeline_pick_mode(0.5, 0.0, 1.0, 0.04) == 1u8
+    assert timeline_pick_mode(0.98, 0.96, 0.99, 0.04) == 3u8
+}
