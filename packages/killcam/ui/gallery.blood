@@ -50,10 +50,10 @@ fn draw_clip_card(mut v: ui.View<Msg>, ix: u64, clip: killcam.core.ClipView, s: 
             }
             v.space()
             if s.card_confirm_delete == clip.id {
-                small_danger_button(mut v, "confirm_del", "Confirm", Msg.ConfirmCardDelete(clip.id.clone()), false)
+                small_danger_button(mut v, "confirm_del", "Delete", Msg.ConfirmCardDelete(clip.id.clone()), false)
                 small_ghost_button(mut v, "cancel_del", "Cancel", Msg.CancelCardDelete, false)
             } else {
-                small_danger_button(mut v, "del", "Delete", Msg.AskCardDelete(clip.id.clone()), false)
+                trash_icon_button(mut v, "del", clip.id.clone(), t)
             }
         }
     }

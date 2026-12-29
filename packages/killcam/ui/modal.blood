@@ -153,11 +153,10 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
                         let trim_dirty = trim_is_dirty(s)
                         let dur_ms = if s.video_duration_ms > 0 { s.video_duration_ms } else { (modal_duration(s) * 1000.0).to_i64() }
                         let time_text = "${killcam.core.format_timestamp(s.video_pos_ms.to_f64() / 1000.0)} / ${killcam.core.format_timestamp(dur_ms.to_f64() / 1000.0)}"
-                        let fixed_controls_w = if trim_dirty { 82.0 + 120.0 + 60.0 + 84.0 + 4.0 * 8.0 } else { 82.0 + 120.0 + 2.0 * 8.0 }
+                        let fixed_controls_w = if trim_dirty { 32.0 + 120.0 + 60.0 + 84.0 + 4.0 * 8.0 } else { 32.0 + 120.0 + 2.0 * 8.0 }
                         let timeline_w = std.f32.max(video_w - fixed_controls_w, 90.0)
                         v.row("controls", ui.Box { w: .Fixed(video_w), h: .Fixed(MODAL_CONTROLS_H), gap: 8.0, align: .Center }) { mut v =>
-                            let play_label = if s.video_playing { "Pause" } else { "Play" }
-                            primary_button(mut v, "play", play_label, Msg.TogglePlay, s.video_loaded_path.is_empty())
+                            play_pause_button(mut v, s.video_playing, s.video_loaded_path.is_empty(), t)
                             draw_timeline(s, mut v, t, timeline_w)
                             v.col("time_col", ui.Box { gap: 0.0, justify: .Center }) { mut v =>
                                 v.text("time", time_text, muted_st)
@@ -197,7 +196,7 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
                             small_secondary_button(mut v, "reveal", "Open folder", Msg.Reveal, false)
                             v.space()
                             if s.modal_confirm_delete {
-                                small_danger_button(mut v, "confirm_del", "Confirm delete", Msg.ConfirmDelete, false)
+                                small_danger_button(mut v, "confirm_del", "Delete", Msg.ConfirmDelete, false)
                                 small_ghost_button(mut v, "cancel_del", "Cancel", Msg.CancelDelete, false)
                             } else {
                                 small_danger_button(mut v, "delete", "Delete clip", Msg.AskDelete, false)
