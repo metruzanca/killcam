@@ -144,11 +144,13 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
                     v.col("player_col", ui.Box { w: .Fixed(video_w), h: .Fixed(body_h), gap: MODAL_VIDEO_GAP }) { mut v =>
                         if s.video_image is .Some(img) {
                             v.image_styled("video", ui.Size { w: video_w, h: video_h }, img, video_st)
+                            v.on_click(Msg.TogglePlay)
                         } else {
                             let ph_msg = if !s.video_error.is_empty() { "Video: ${s.video_error}" } else { "Loading video..." }
                             v.col("video_ph", ui.Box { w: .Fixed(video_w), h: .Fixed(video_h), align: .Center, justify: .Center, style: video_st }, |mut v| {
                                 v.text_box("ph_text", truncate_text(ph_msg, 90), .Hug, .Hug, muted_st)
                             })
+                            v.on_click(Msg.TogglePlay)
                         }
                         let trim_dirty = trim_is_dirty(s)
                         let dur_ms = if s.video_duration_ms > 0 { s.video_duration_ms } else { (modal_duration(s) * 1000.0).to_i64() }
