@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Killcam
+Comment=Instant-replay game clipping
+Exec=killcam
+Icon=io.github.metruzanca.Killcam
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Recorder;
+Keywords=killcam;clip;recording;game;replay;capture;
+StartupNotify=true
+StartupWMClass=io.github.metruzanca.Killcam

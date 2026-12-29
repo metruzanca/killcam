@@ -10,3 +10,10 @@
 /bin/
 /.dev/
 /build/
+
+/.flatpak-toolchain/
+/.flatpak-wgpu/
+
+/flatpak-stage/
+/flatpak/build/
+/.flatpak-builder/

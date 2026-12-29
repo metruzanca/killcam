@@ -108,7 +108,7 @@ static void write_property_value(DBusMessageIter *it, const char *name) {
         const char *v = MENU_PATH;
         dbus_message_iter_append_basic(it, DBUS_TYPE_OBJECT_PATH, &v);
     } else if (strcmp(name, "IconName") == 0) {
-        const char *v = "io.github.metruzanca.Outtakes";
+        const char *v = "io.github.metruzanca.Killcam";
         dbus_message_iter_append_basic(it, DBUS_TYPE_STRING, &v);
     } else if (strcmp(name, "AttentionIconName") == 0 || strcmp(name, "OverlayIconName") == 0 ||
                strcmp(name, "IconThemePath") == 0) {
@@ -483,7 +483,7 @@ int32_t killcam_tray_start(const uint8_t *icon, size_t icon_len, uint64_t w, uin
         return 0;
     }
     dbus_connection_set_exit_on_disconnect(g_conn, FALSE);
-    snprintf(g_bus_name, sizeof(g_bus_name), "org.kde.StatusNotifierItem-%d-1", (int)getpid());
+    snprintf(g_bus_name, sizeof(g_bus_name), "org.kde.StatusNotifierItem-killcam-1");
     int ret = dbus_bus_request_name(g_conn, g_bus_name,
                                     DBUS_NAME_FLAG_DO_NOT_QUEUE | DBUS_NAME_FLAG_ALLOW_REPLACEMENT, &err);
     if (dbus_error_is_set(&err) || ret != DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER) {

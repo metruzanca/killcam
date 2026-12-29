@@ -14,7 +14,14 @@ Package {
         linux: Link {
             c_sources: ["native/tray.c", "native/video.c"]
             include_dirs: ["native"]
-            c_flags: ["-std=c23"]
+            c_flags: [
+                "-std=c23",
+                "-I/usr/include/dbus-1.0",
+                "-I/usr/lib/x86_64-linux-gnu/dbus-1.0/include",
+                "-I/usr/include/gstreamer-1.0",
+                "-I/usr/include/glib-2.0",
+                "-I/usr/lib/x86_64-linux-gnu/glib-2.0/include"
+            ]
             libs: ["dbus-1", "pthread", "gstreamer-1.0", "gstapp-1.0", "gstbase-1.0", "gobject-2.0", "glib-2.0"]
         }
     } }

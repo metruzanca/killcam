@@ -34,6 +34,8 @@ pkgs.mkShell {
     pkgs.pkg-config
     pkgs.python3
     pkgs.dbus.lib
+    pkgs.flatpak-builder
+    pkgs.appstream
   ];
 
   buildInputs = runtimeLibs ++ [

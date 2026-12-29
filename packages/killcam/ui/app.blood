@@ -754,8 +754,19 @@ fn step_video(mut s: AppState, mut sh: ui.Window) needs { ui.WindowHost, killcam
     }
 }
 
-fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net, killcam.platform.Video } {
+fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, killcam.platform.Video } {
     let s = AppState {}
+    if killcam.rpc.call(killcam.rpc.request("status")) is .Err(_) {
+        killcam.platform.launch_daemon()
+        let tries: u64 = 0
+        while tries < 30 {
+            std.time.sleep(std.time.millis(100))
+            if killcam.rpc.call(killcam.rpc.request("status")) is .Ok(_) {
+                break
+            }
+            tries += 1
+        }
+    }
     refresh_clips(mut s)
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()

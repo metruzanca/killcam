@@ -75,3 +75,12 @@ Sidecars use the existing `ClipMeta` schema, including `shares` records and `_vN
 - `docs/adr/`: design decisions
 
 See `GLOSSARY.md` for vocabulary. Credits: the bundled game list and chime come from Outtakes; `gpu-screen-recorder` is by dec05eba.
+
+
+## Flatpak
+
+```sh
+nix-shell
+mise run build-flatpak
+flatpak run io.github.metruzanca.Killcam
+```

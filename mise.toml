@@ -20,3 +20,7 @@ run = '''
 mise run build
 sh scripts/smoke-daemon.sh "$PWD/bin/killcamctl" "$PWD/bin/killcamd"
 '''
+
+[tasks.build-flatpak]
+description = "Build and locally install the Killcam Flatpak"
+run = "nix-shell --run './scripts/build-flatpak.sh'"

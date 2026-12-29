@@ -1,0 +1,67 @@
+id: io.github.metruzanca.Killcam
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: killcam
+
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  # GPU rendering, evdev hotkeys, and device access.
+  - --device=all
+  # Clips, config, secrets and host paths live under home.
+  - --filesystem=home
+  # Host gpu-screen-recorder, gsr-cli, ffmpeg, ffprobe and pw-play.
+  - --talk-name=org.freedesktop.Flatpak
+  # Tray icon through the StatusNotifierItem watcher.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.StatusNotifierItem-killcam-1
+  - --env=LD_LIBRARY_PATH=/app/lib
+  - --env=MALLOC_ARENA_MAX=2
+
+modules:
+  - name: killcam
+    buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+        - --filesystem=/nix/store:ro
+    build-commands:
+      - |
+        set -eu
+        export HOME=/tmp/killcam-home
+        export XDG_CACHE_HOME=/tmp/killcam-home/.cache
+        mkdir -p "$XDG_CACHE_HOME"
+        unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LD_LIBRARY_PATH LD_PRELOAD
+        export BLOOD_CC="$PWD/flatpak-stage/toolchain/bin/clang"
+        export LIBRARY_PATH="$PWD/flatpak-stage/wgpu/lib"
+        BLOOD="$PWD/flatpak-stage/toolchain/blood"
+        "$BLOOD" pkg fetch
+        "$BLOOD" build killcam.gui.main -o killcam
+        "$BLOOD" build killcam.cli.main -o killcamctl
+        "$BLOOD" build killcam.daemon.main -o killcamd
+        "$BLOOD" build share_proxy.main -o share-proxy
+        install -Dm755 killcam /app/bin/killcam
+        install -Dm755 killcamctl /app/bin/killcamctl
+        install -Dm755 killcamd /app/bin/killcamd
+        install -Dm755 share-proxy /app/bin/share-proxy
+        install -Dm755 flatpak-stage/wgpu/lib/libwgpu_native.so /app/lib/libwgpu_native.so
+        install -Dm644 data/io.github.metruzanca.Killcam.desktop /app/share/applications/io.github.metruzanca.Killcam.desktop
+        install -Dm644 data/io.github.metruzanca.Killcam.metainfo.xml /app/share/metainfo/io.github.metruzanca.Killcam.metainfo.xml
+        install -Dm644 data/icons/io.github.metruzanca.Killcam.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Killcam.svg
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - .git
+          - .dev
+          - bin
+          - .flatpak-builder
+          - flatpak
+          - docs
+          - reference
+          - result
+          - package.lock.bak
