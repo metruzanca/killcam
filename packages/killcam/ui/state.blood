@@ -655,6 +655,9 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .VideoTick => {
             s.ui_tick += 1
             if !s.video_loaded_path.is_empty() {
+                if s.video_playing && !killcam.platform.video_is_playing() {
+                    s.video_playing = false
+                }
                 let pos = killcam.platform.video_position_ms()
                 if pos >= 0 { s.video_pos_ms = pos }
                 let dur = killcam.platform.video_duration_ms()

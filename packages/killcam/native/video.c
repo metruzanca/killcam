@@ -144,6 +144,7 @@ static uint8_t *g_pending = NULL;
 static size_t g_pending_len = 0;
 static uint32_t g_frame_w = 0, g_frame_h = 0;
 static int g_playing = 0;
+static int g_eos = 0;
 static int g_preroll_consumed = 0;
 static int g_mix_idx = -1;
 static int g_mic_idx = -1;
@@ -279,6 +280,7 @@ int32_t killcam_video_open(const uint8_t *path, size_t len) {
     g_mute_game = 0;
     g_mute_discord = 0;
     g_playing = 0;
+    g_eos = 0;
     g_preroll_consumed = 0;
     clear_pending();
     gst_element_set_state(g_pipeline, GST_STATE_PAUSED);
@@ -315,6 +317,7 @@ void killcam_video_close(void) {
         g_sink = NULL;
     }
     g_playing = 0;
+    g_eos = 0;
     g_preroll_consumed = 0;
     g_frame_w = 0;
     g_frame_h = 0;
@@ -322,9 +325,25 @@ void killcam_video_close(void) {
 
 void killcam_video_play(void) {
     if (!g_pipeline) return;
+    gboolean at_end = g_eos != 0;
+    if (!at_end) {
+        gint64 pos = 0, dur = 0;
+        if (gst_element_query_position(g_pipeline, GST_FORMAT_TIME, &pos)
+            && gst_element_query_duration(g_pipeline, GST_FORMAT_TIME, &dur)
+            && dur > 0 && pos >= dur - 50 * GST_MSECOND) {
+            at_end = TRUE;
+        }
+    }
+    if (at_end) {
+        (void)gst_element_seek_simple(g_pipeline, GST_FORMAT_TIME,
+                                      (GstSeekFlags)(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), 0);
+        clear_pending();
+        g_preroll_consumed = 0;
+    }
     gst_element_set_state(g_pipeline, GST_STATE_PLAYING);
     apply_audio_mix();
     g_playing = 1;
+    g_eos = 0;
 }
 
 void killcam_video_pause(void) {
@@ -343,6 +362,7 @@ void killcam_video_seek_ms(uint64_t ms) {
     gst_element_seek_simple(g_pipeline, GST_FORMAT_TIME,
                             (GstSeekFlags)(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
                             (gint64)(ms * GST_MSECOND));
+    g_eos = 0;
     g_preroll_consumed = 0;
 }
 
@@ -378,6 +398,10 @@ int64_t killcam_video_poll_frame(uint8_t *out, size_t cap) {
         GstSample *sample = NULL;
         if (g_playing) {
             sample = gst_app_sink_try_pull_sample(GST_APP_SINK(g_sink), 0);
+            if (!sample && gst_app_sink_is_eos(GST_APP_SINK(g_sink))) {
+                g_playing = 0;
+                g_eos = 1;
+            }
         } else if (!g_preroll_consumed) {
             sample = gst_app_sink_try_pull_preroll(GST_APP_SINK(g_sink), 0);
             if (sample) g_preroll_consumed = 1;

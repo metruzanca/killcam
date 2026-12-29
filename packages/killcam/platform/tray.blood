@@ -48,6 +48,7 @@ pub extern service Video {
     fn close() = "killcam_video_close"
     fn play() = "killcam_video_play"
     fn pause() = "killcam_video_pause"
+    fn is_playing() -> i32 = "killcam_video_is_playing"
     fn seek_ms(ms: u64) = "killcam_video_seek_ms"
     fn position_ms() -> i64 = "killcam_video_position_ms"
     fn duration_ms() -> i64 = "killcam_video_duration_ms"
@@ -73,6 +74,10 @@ pub fn video_play() needs { Video } {
 
 pub fn video_pause() needs { Video } {
     Video.pause()
+}
+
+pub fn video_is_playing() -> bool needs { Video } {
+    Video.is_playing() != 0
 }
 
 pub fn video_seek_ms(ms: u64) needs { Video } {
