@@ -65,6 +65,8 @@ enum Msg {
     VideoTick
     TogglePlay
     WindowDragStart
+    PrevClip
+    NextClip
 }
 
 struct ThumbEntry {
@@ -188,6 +190,30 @@ fn clip_by_id(s: AppState, id: str) -> Option<killcam.core.ClipView> {
         }
     }
     .None
+}
+
+fn adjacent_clip_id(s: AppState, delta: i64) -> Option<str> {
+    let count = s.clips.len()
+    if count == 0u64 || s.modal_id.is_empty() {
+        return .None
+    }
+    let i: u64 = 0u64
+    let found = false
+    while i < count {
+        if s.clips[i].id == s.modal_id {
+            found = true
+            break
+        }
+        i += 1u64
+    }
+    if !found {
+        return .None
+    }
+    let target = i.to_i64() + delta
+    if target < 0 || target >= count.to_i64() {
+        return .None
+    }
+    .Some(s.clips[target.to_u64()].id.clone())
 }
 
 fn modal_duration(s: AppState) -> f64 {
@@ -598,6 +624,18 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             }
         }
         .WindowDragStart => s.move_pending = true
+        .PrevClip => {
+            match adjacent_clip_id(s, -1i64) {
+                .Some(id) => open_modal(mut s, id)
+                .None => ()
+            }
+        }
+        .NextClip => {
+            match adjacent_clip_id(s, 1i64) {
+                .Some(id) => open_modal(mut s, id)
+                .None => ()
+            }
+        }
     }
 }
 

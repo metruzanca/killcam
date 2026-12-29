@@ -121,12 +121,23 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
         v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(MODAL_MARGIN) }) { mut v =>
             v.col("panel", ui.Box { w: .Fixed(panel_w), h: .Fixed(panel_h), gap: MODAL_GAP, style: panel_st }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseModal)
+                v.key(ui.KeyIn.Space, ui.Mods {}, Msg.TogglePlay)
+                let has_prev = match adjacent_clip_id(s, -1i64) {
+                    .Some(_) => true
+                    .None => false
+                }
+                let has_next = match adjacent_clip_id(s, 1i64) {
+                    .Some(_) => true
+                    .None => false
+                }
                 v.row("header", ui.Box { w: .Fill, h: .Fixed(MODAL_HEADER_H), gap: 10.0, align: .Center }) { mut v =>
                     let title_text = if s.title.is_empty() { clip.id.clone() } else { s.title.clone() }
                     v.text("title", title_text, title_st)
                     let game = if s.game.is_empty() { clip.id.clone() } else { s.game.clone() }
                     v.text("meta", "${game}  ${format_clip_date(clip.created_at.clone())}", muted_st)
                     v.space()
+                    small_secondary_button(mut v, "prev_clip", "Previous", Msg.PrevClip, !has_prev)
+                    small_secondary_button(mut v, "next_clip", "Next", Msg.NextClip, !has_next)
                     small_ghost_button(mut v, "close", "Close", Msg.CloseModal, false)
                 }
                 v.row("body", ui.Box { w: .Fill, h: .Fixed(body_h), gap: MODAL_COLUMN_GAP }) { mut v =>
