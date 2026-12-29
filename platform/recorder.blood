@@ -1,0 +1,209 @@
+namespace killcam.platform
+
+pub struct Recorder {
+    pub pid: u32
+    pub staging_dir: str
+    pub sock_path: str
+}
+
+pub fn recorder_paths(cfg: killcam.core.Config) -> Recorder {
+    let (staging_dir, sock_path) = gsr_paths(cfg.output.directory)
+    Recorder { pid: 0, staging_dir, sock_path }
+}
+
+pub fn gsr_paths(clips_dir: str) -> (str, str) {
+    let base = std.path.join(clips_dir, ".outtakes")
+    (std.path.join(base, "gsr"), std.path.join(base, "gsr.sock"))
+}
+
+pub fn build_gsr_args(cfg: killcam.core.Config, sock_path: str, staging_dir: str) -> Vec<str> {
+    let display = if cfg.recording.display.trim().is_empty() { "screen" } else { cfg.recording.display.trim() }
+    let args: Vec<str> = []
+    for a in ["-w", display, "-f", "${cfg.recording.fps}", "-r", "${cfg.recording.buffer_seconds}", "-c", "mp4"] {
+        args.push(a.clone())
+    }
+    let audio_args = killcam.core.build_audio_args(cfg.audio.clone())
+    if !audio_args.is_empty() {
+        args.push("-ac")
+        args.push("aac")
+        for a in move audio_args {
+            args.push(a)
+        }
+    }
+    args.push("-ipc")
+    args.push(sock_path.clone())
+    args.push("-o")
+    args.push(staging_dir.clone())
+    args
+}
+
+pub fn start_recorder(cfg: killcam.core.Config) -> Result<Recorder, str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let clips_dir = cfg.output.directory.trim().clone()
+    if clips_dir.is_empty() {
+        return .Err("output directory is empty")
+    }
+    let (staging_dir, sock_path) = gsr_paths(clips_dir)
+    try { std.sys.Fs.make_dir_all(staging_dir.clone())? } catch { e => return .Err(killcam.core.format_io(e)) }
+    killcam.core.remove_quiet(sock_path.clone())
+    let logs = killcam.core.data_root()
+    let _ = try { std.sys.Fs.make_dir_all(logs.clone())?; true } catch { _ => false }
+    let log_path = std.path.join(logs, "recorder.log")
+    let args = build_gsr_args(cfg, sock_path.clone(), staging_dir.clone())
+    let cmd = killcam.core.host_command("gpu-screen-recorder", args, true)
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Null
+        stderr: .File { path: log_path, append: true }
+        own_group: true
+        reset_sigpipe: true
+        detached: true
+    }
+    let child = try { std.sys.spawn_io(cmd, opts)? } catch { e => return .Err("start gpu-screen-recorder: ${killcam.core.format_io(e)}") }
+    let pid = match std.sys.IoChild.detach(move child) {
+        std.Result.Ok { value } => value
+        std.Result.Err { error } => {
+            let std.sys.IoDetachError { child, error: io_error } = move error
+            std.sys.IoChild.abort(move child)
+            return .Err("detach gpu-screen-recorder failed: ${killcam.core.format_io(io_error)}")
+        }
+    }
+    .Ok(Recorder { pid, staging_dir, sock_path })
+}
+
+pub fn recorder_alive(pid: u32) -> bool needs { std.sys.Process } {
+    if pid == 0 {
+        return false
+    }
+    try { std.sys.Process.kill(pid.to_u64(), 0)?; true } catch { std.os.Errno { code } => code != std.os.ESRCH }
+}
+
+pub fn recorder_stop(pid: u32) needs { std.sys.Process, std.sys.Clock } {
+    if pid == 0 || !recorder_alive(pid) {
+        return
+    }
+    let _ = try { std.sys.Process.kill(pid.to_u64(), 15)?; true } catch { std.os.Errno { .. } => false }
+    let waited: i64 = 0
+    while waited < 3000 {
+        if !recorder_alive(pid) {
+            return
+        }
+        std.time.sleep(std.time.millis(100))
+        waited += 100
+    }
+    let _ = try { std.sys.Process.kill(pid.to_u64(), 9)?; true } catch { std.os.Errno { .. } => false }
+}
+
+pub fn media_files_in(dir: str) -> Set<str> needs { std.sys.Fs } {
+    let out: Set<str> = Set.new<str>()
+    let entries = try { std.sys.Fs.list(dir)? } catch { _ => Vec.new() }
+    for entry in move entries {
+        let name = entry.name
+        if name.starts_with(".") {
+            continue
+        }
+        if std.text.lower(name).ends_with(".mp4") {
+            out.insert(name)
+        }
+    }
+    out
+}
+
+pub fn newest_new_media(dir: str, before: Set<str>) -> Option<str> needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { _ => Vec.new() }
+    let best: Option<str> = .None
+    let best_ns: i64 = -1
+    for entry in move entries {
+        let name = entry.name
+        if name.starts_with(".") || before.contains(name) {
+            continue
+        }
+        if !std.text.lower(name).ends_with(".mp4") {
+            continue
+        }
+        let path = std.path.join(dir, name)
+        let st: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.stat(path)?) } catch { _ => Option.None }
+        if st is .Some(info) {
+            if info.modified.ns > best_ns {
+                best_ns = info.modified.ns
+                best = .Some(path)
+            }
+        }
+    }
+    best
+}
+
+pub fn parse_saved_path(output: str, staging_dir: str) -> Option<str> needs { std.sys.Fs } {
+    let lines = output.split("\n")
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        let line = lines[i].trim()
+        if line.is_empty() {
+            continue
+        }
+        for raw_field in line.split_whitespace() {
+            let field = raw_field.trim().clone()
+            if field.len() >= 2 && ((field.starts_with("\"") && field.ends_with("\"")) || (field.starts_with("'") && field.ends_with("'"))) {
+                field = field[1..field.len() - 1].clone()
+            }
+            if !std.text.lower(field).ends_with(".mp4") {
+                continue
+            }
+            let path = if field.starts_with("/") { field } else { std.path.join(staging_dir, field) }
+            let st: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.stat(path.clone())?) } catch { _ => Option.None }
+            if st is .Some(info) {
+                if info.len > 0 {
+                    return .Some(path)
+                }
+            }
+        }
+    }
+    .None
+}
+
+// Asks GSR over its IPC socket to save the last seconds and returns the raw file path.
+pub fn save_replay(r: Recorder, seconds: i64) -> Result<str, str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let secs = if seconds <= 0 { 30 } else { seconds }
+    let before = media_files_in(r.staging_dir)
+    let args: Vec<str> = ["-ipc", r.sock_path.clone(), "save-replay", "${secs}"]
+    let out = match killcam.core.run_host_checked("gsr-cli", args, false) {
+        .Ok(v) => v
+        .Err(e) => return .Err("gsr-cli save-replay failed: $e")
+    }
+    match parse_saved_path(out.stdout, r.staging_dir) {
+        .Some(path) => return .Ok(path)
+        .None => ()
+    }
+    match newest_new_media(r.staging_dir, before) {
+        .Some(path) => .Ok(path)
+        .None => .Err("gsr-cli did not report a saved clip path")
+    }
+}
+
+test "builds gsr args with default audio tracks" {
+    provide { std.sys.Host } {
+    let cfg = killcam.core.Config {}
+    let normalized = killcam.core.normalize_config(move cfg)
+    let args = build_gsr_args(normalized, "/tmp/gsr.sock", "/tmp/staging")
+    let joined = std.text.join(args, " ")
+    assert joined.contains("-w screen")
+    assert joined.contains("-f 60")
+    assert joined.contains("-r 120")
+    assert joined.contains("-ac aac")
+    assert joined.contains("name:Mic|default_input")
+    assert joined.contains("-ipc /tmp/gsr.sock")
+    }
+}
+
+test "parses saved replay paths" {
+    provide { std.sys.Host } {
+    let tmp = std.r#test.TempDir.with_prefix("killcam-rec")?
+    let dir = std.r#test.TempDir.path(tmp)
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let file = std.path.join(dir, "clip.mp4")
+    std.sys.write_text(file.clone(), "data")?
+    let found = parse_saved_path("saved \"clip.mp4\"\n", dir)
+    assert found == .Some(file)
+    assert parse_saved_path("no files here", dir) == .None
+    }
+}

@@ -1,0 +1,39 @@
+namespace killcam.daemon
+
+fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, http.Client } {
+    let d = new_daemon()
+    ensure_dirs(d)
+    let sock = killcam.rpc.socket_path()
+    match killcam.rpc.ensure_socket_dir() {
+        .Ok(()) => ()
+        .Err(_) => return 1
+    }
+    killcam.core.remove_quiet(sock.clone())
+    let listener = try { std.sys.Unix.listen_with_mode(sock.clone(), 8, 0o600)? } catch { _ => return 1 }
+    let _ = try { std.sys.Net.set_nonblocking(listener, true)?; true } catch { std.sys.IoError { .. } => false }
+    while !d.quit {
+        check_recorder(mut d)
+        let accepted: Option<std.os.Fd> = try { Option.Some(std.sys.Net.accept_nonblocking(listener)?) } catch { std.sys.IoError { .. } => Option.None }
+        match move accepted {
+            .Some(fd) => {
+                let _ = try { std.sys.Net.set_nonblocking(fd, false)?; true } catch { std.sys.IoError { .. } => false }
+                handle_client(mut d, fd)
+                std.sys.Net.close_quiet(move fd)
+            }
+            .None => std.time.sleep(std.time.millis(50))
+        }
+    }
+    if d.recorder_pid != 0 {
+        killcam.platform.recorder_stop(d.recorder_pid)
+        d.recorder_pid = 0
+    }
+    std.sys.Net.close_quiet(move listener)
+    killcam.core.remove_quiet(sock)
+    0
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host } {
+        run_daemon()
+    }
+}

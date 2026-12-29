@@ -1,0 +1,155 @@
+namespace killcam.cli
+
+pub fn usage() -> str {
+    "killcamctl - control the Killcam daemon\n\nUsage:\n  killcamctl status\n  killcamctl list\n  killcamctl save\n  killcamctl update <id> <title> <game> <tags-csv>\n  killcamctl trim <id> <start-seconds> <end-seconds>\n  killcamctl restore <id> <version-file>\n  killcamctl delete <id>\n  killcamctl reveal <id>\n  killcamctl share <id> <good|small|original>\n  killcamctl settings\n  killcamctl set-settings <settings.json>\n  killcamctl quit\n  killcamctl socket-path\n"
+}
+
+fn print_out(text: str) needs { std.sys.Stdio } {
+    let bytes = std.bytes.of_str(text)
+    let _ = try { std.sys.Stdio.write_out(bytes)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn print_line(text: str) needs { std.sys.Stdio } {
+    print_out("$text\n")
+}
+
+fn call_and_print(req: killcam.rpc.RpcRequest) -> u8 needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Stdio } {
+    match killcam.rpc.call(req) {
+        .Ok(resp) => {
+            if !resp.ok {
+                print_line("error: ${resp.error}")
+                return 1
+            }
+            if !resp.result.is_empty() {
+                print_line(resp.result)
+            }
+            0
+        }
+        .Err(err) => {
+            print_line("error: $err")
+            1
+        }
+    }
+}
+
+fn parse_f64_arg(raw: str) -> Result<f64, str> {
+    let value = try { std.num.parse_f64(raw)? } catch { _ => return .Err("invalid number \"$raw\"") }
+    .Ok(value)
+}
+
+fn run_cli() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix, std.sys.Net } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        print_out(usage())
+        return 2
+    }
+    let cmd = args[0].clone()
+    match cmd {
+        "help" | "--help" | "-h" => {
+            print_out(usage())
+            0
+        }
+        "socket-path" => {
+            print_line(killcam.rpc.socket_path())
+            0
+        }
+        "status" => call_and_print(killcam.rpc.request("status"))
+        "list" => call_and_print(killcam.rpc.request("list_clips"))
+        "save" => call_and_print(killcam.rpc.request("save_clip"))
+        "settings" => call_and_print(killcam.rpc.request("get_settings"))
+        "quit" => call_and_print(killcam.rpc.request("quit"))
+        "update" => {
+            if args.len() < 5 {
+                print_line("usage: killcamctl update <id> <title> <game> <tags-csv>")
+                return 2
+            }
+            let req = killcam.rpc.RpcRequest {
+                method: "update_clip".clone()
+                id_arg: args[1].clone()
+                title: args[2].clone()
+                game: args[3].clone()
+                tags_csv: args[4].clone()
+            }
+            call_and_print(req)
+        }
+        "trim" => {
+            if args.len() < 4 {
+                print_line("usage: killcamctl trim <id> <start-seconds> <end-seconds>")
+                return 2
+            }
+            let start = match parse_f64_arg(args[2].clone()) {
+                .Ok(v) => v
+                .Err(err) => {
+                    print_line("error: $err")
+                    return 2
+                }
+            }
+            let end = match parse_f64_arg(args[3].clone()) {
+                .Ok(v) => v
+                .Err(err) => {
+                    print_line("error: $err")
+                    return 2
+                }
+            }
+            let req = killcam.rpc.RpcRequest { method: "trim_clip".clone(), id_arg: args[1].clone(), start, end }
+            call_and_print(req)
+        }
+        "restore" => {
+            if args.len() < 3 {
+                print_line("usage: killcamctl restore <id> <version-file>")
+                return 2
+            }
+            let req = killcam.rpc.RpcRequest { method: "restore_version".clone(), id_arg: args[1].clone(), file: args[2].clone() }
+            call_and_print(req)
+        }
+        "delete" => {
+            if args.len() < 2 {
+                print_line("usage: killcamctl delete <id>")
+                return 2
+            }
+            call_and_print(killcam.rpc.RpcRequest { method: "delete_clip".clone(), id_arg: args[1].clone() })
+        }
+        "reveal" => {
+            if args.len() < 2 {
+                print_line("usage: killcamctl reveal <id>")
+                return 2
+            }
+            call_and_print(killcam.rpc.RpcRequest { method: "reveal_clip".clone(), id_arg: args[1].clone() })
+        }
+        "share" => {
+            if args.len() < 3 {
+                print_line("usage: killcamctl share <id> <preset>")
+                return 2
+            }
+            call_and_print(killcam.rpc.RpcRequest { method: "share_clip".clone(), id_arg: args[1].clone(), preset: args[2].clone() })
+        }
+        "set-settings" => {
+            if args.len() < 2 {
+                print_line("usage: killcamctl set-settings <settings.json>")
+                return 2
+            }
+            let settings = try { std.sys.Fs.read_text(args[1].clone())? } catch {
+                std.sys.IoError { kind, path } => {
+                    print_line("error: ${killcam.core.fs_error(kind, path)}")
+                    return 1
+                }
+                std.Malformed { .. } => {
+                    print_line("error: settings file is not valid UTF-8")
+                    return 1
+                }
+            }
+            call_and_print(killcam.rpc.RpcRequest { method: "set_settings".clone(), settings })
+        }
+        _ => {
+            print_line("unknown command \"$cmd\"")
+            print_out(usage())
+            2
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_cli()
+    }
+}

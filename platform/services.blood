@@ -1,0 +1,144 @@
+namespace killcam.platform
+
+pub fn parse_audio_devices(text: str) -> Vec<killcam.rpc.AudioDevice> {
+    let devices: Vec<killcam.rpc.AudioDevice> = []
+    let seen: Set<str> = Set.new<str>()
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        if line.is_empty() {
+            continue
+        }
+        let pair = try { std.text.split_once(line, "|")? } catch { std.NotFound { .. } => continue }
+        let name = pair.before.trim()
+        if name.is_empty() || !seen.insert(name.clone()) {
+            continue
+        }
+        devices.push(killcam.rpc.AudioDevice { name: name.clone(), description: pair.after.trim().clone() })
+    }
+    devices
+}
+
+pub fn parse_app_streams(text: str) -> Vec<str> {
+    let streams: Vec<str> = []
+    let seen: Set<str> = Set.new<str>()
+    for raw in text.split("\n") {
+        let name = raw.trim()
+        if name.is_empty() {
+            continue
+        }
+        if seen.insert(std.text.lower(name)) {
+            streams.push(name.clone())
+        }
+    }
+    streams
+}
+
+fn gsr_query(args: Vec<str>) -> Option<std.sys.Output> needs { std.sys.Env, std.sys.Process } {
+    let cmd = killcam.core.host_command("gpu-screen-recorder", args, false)
+    std.sys.timeout(mut cmd, 3_000_000_000)
+    let out = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => return Option.None }
+    if !killcam.core.exit_ok(out.status) {
+        return Option.None
+    }
+    .Some(out)
+}
+
+pub fn list_audio_devices() -> Vec<killcam.rpc.AudioDevice> needs { std.sys.Env, std.sys.Process } {
+    match gsr_query(killcam.core.vec_from(["--list-audio-devices"])) {
+        .Some(out) => parse_audio_devices(out.stdout)
+        .None => Vec.new()
+    }
+}
+
+pub fn list_app_streams() -> Vec<str> needs { std.sys.Env, std.sys.Process } {
+    match gsr_query(killcam.core.vec_from(["--list-application-audio"])) {
+        .Some(out) => parse_app_streams(out.stdout)
+        .None => Vec.new()
+    }
+}
+
+pub fn write_chime_cache(cache_dir: str) -> Result<str, str> needs { std.sys.Fs } {
+    let wav = killcam.core.chime_wav()
+    if wav.len() == 0 {
+        return .Err("embedded chime is invalid")
+    }
+    try { std.sys.Fs.make_dir_all(cache_dir.clone())? } catch { e => return .Err(killcam.core.fs_error(e.kind, e.path)) }
+    let path = std.path.join(cache_dir, "chime.wav")
+    let same: Option<bool> = try {
+        let existing = std.sys.Fs.read(path.clone())?
+        Option.Some(existing.view_of().eq(wav.view_of()))
+    } catch { std.sys.IoError { .. } => Option.None }
+    if !(same ?? false) {
+        try { std.sys.Fs.write_atomic(path.clone(), wav.view_of())? } catch { e => return .Err(killcam.core.fs_error(e.kind, e.path)) }
+    }
+    .Ok(path)
+}
+
+pub fn play_chime(cfg: killcam.core.Config, cache_dir: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if !cfg.sound.enabled || cfg.sound.volume <= 0.0 {
+        return .Ok(())
+    }
+    let path = write_chime_cache(cache_dir)?
+    let volume = std.text.fmt_f64_fixed(cfg.sound.volume, 2)
+    let args = killcam.core.vec_from(["--volume", volume, path])
+    match killcam.core.run_host_checked("pw-play", args.clone(), false) {
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err("chime: $e")
+    }
+}
+
+pub fn reveal_directory(dir: str) -> Result<(), str> needs { std.sys.Env, std.sys.Process } {
+    match killcam.core.run_host_checked("xdg-open", [dir.clone()], false) {
+        .Ok(_) => .Ok(())
+        .Err(e) => .Err("xdg-open: $e")
+    }
+}
+
+pub fn autostart_dir() -> str needs { std.sys.Env } {
+    match killcam.core.env_var("XDG_CONFIG_HOME") {
+        .Some(dir) => std.path.join(dir, "autostart")
+        .None => std.path.join(std.path.join(killcam.core.home_dir(), ".config"), "autostart")
+    }
+}
+
+pub fn autostart_path() -> str needs { std.sys.Env } {
+    std.path.join(autostart_dir(), "io.github.metruzanca.Killcam.desktop")
+}
+
+pub fn autostart_enabled() -> bool needs { std.sys.Env, std.sys.Fs } {
+    std.sys.Fs.exists(autostart_path()) ?? false
+}
+
+pub fn set_autostart(enabled: bool) -> Result<(), str> needs { std.sys.Env, std.sys.Fs } {
+    let path = autostart_path()
+    if !enabled {
+        killcam.core.remove_quiet(path)
+        return .Ok(())
+    }
+    try { std.sys.Fs.make_dir_all(autostart_dir())? } catch { e => return .Err(killcam.core.fs_error(e.kind, e.path)) }
+    let entry = "[Desktop Entry]\nType=Application\nName=Killcam\nComment=Instant replay game clipping\nExec=killcamd\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(entry))? } catch { e => return .Err(killcam.core.fs_error(e.kind, e.path)) }
+    .Ok(())
+}
+
+pub fn upload_to_s3(signed: killcam.core.SignedPut, move data: Vec<u8>) -> Result<(), str> needs { http.Client } {
+    let req0 = http.ClientRequest.put(signed.url.clone())
+    let req1 = try { req0.with_header("Content-Type", signed.content_type.clone())? } catch { e => return .Err("S3 upload header: $e") }
+    let req2 = try { req1.with_header("X-Amz-Content-Sha256", signed.payload_hash.clone())? } catch { e => return .Err("S3 upload header: $e") }
+    let req3 = try { req2.with_header("X-Amz-Date", signed.amz_date.clone())? } catch { e => return .Err("S3 upload header: $e") }
+    let req4 = try { req3.with_header("Authorization", signed.authorization.clone())? } catch { e => return .Err("S3 upload header: $e") }
+    let req = req4.with_bytes_body(move data)
+    let resp = try { http.Client.execute(req)? } catch { e => return .Err("S3 upload failed: $e") }
+    if resp.status < 200 || resp.status >= 300 {
+        let body = std.text.from_utf8_lossy(resp.body)
+        return .Err("S3 upload failed: HTTP ${resp.status}: ${body.trim()}")
+    }
+    .Ok(())
+}
+
+test "parses audio devices and app streams" {
+    let devices = parse_audio_devices("mic|Built-in Mic\nmic|Duplicate\nspeakers|USB Speakers\nbad line\n")
+    assert devices.len() == 2 && devices[0].name == "mic" && devices[1].description == "USB Speakers"
+    let streams = parse_app_streams("Firefox\nfirefox\nDiscord\n")
+    assert streams == ["Firefox", "Discord"]
+}

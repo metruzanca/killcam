@@ -1,0 +1,72 @@
+namespace killcam.core
+
+// Environment variables host tools need for the graphical session and audio.
+// DBUS_SESSION_BUS_ADDRESS is intentionally omitted: under Flatpak it points at
+// the sandbox bus, which host programs cannot use, and flatpak-spawn supplies
+// the real host session bus.
+pub const HOST_ENV_KEYS: [str; 5] = [
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "XDG_CURRENT_DESKTOP",
+    "XAUTHORITY",
+]
+
+pub fn in_flatpak() -> bool needs { std.sys.Env } {
+    match std.sys.Env.var("FLATPAK_ID") {
+        .Some(id) => id == APP_ID || id == "io.github.metruzanca.Outtakes"
+        .None => false
+    }
+}
+
+pub fn host_command(program: str, args: Vec<str>, watch: bool) -> std.sys.Command needs { std.sys.Env } {
+    if !in_flatpak() {
+        let cmd = std.sys.command(program)
+        for arg in args {
+            std.sys.arg(mut cmd, arg)
+        }
+        return cmd
+    }
+    let cmd = std.sys.command("flatpak-spawn")
+    std.sys.arg(mut cmd, "--host")
+    if watch {
+        std.sys.arg(mut cmd, "--watch-bus")
+    }
+    for key in HOST_ENV_KEYS {
+        if std.sys.Env.var(key) is .Some(value) {
+            if !value.is_empty() {
+                std.sys.arg(mut cmd, "--env=$key=$value")
+            }
+        }
+    }
+    std.sys.arg(mut cmd, program)
+    for arg in args {
+        std.sys.arg(mut cmd, arg)
+    }
+    cmd
+}
+
+pub fn run_host(program: str, args: Vec<str>, watch: bool) -> std.sys.Output needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Process.run_status(host_command(program, args, watch))?
+}
+
+pub fn run_host_checked(program: str, args: Vec<str>, watch: bool) -> Result<std.sys.Output, str> needs { std.sys.Env, std.sys.Process } {
+    let out = try { run_host(program, args, watch)? } catch { e => return .Err(format_io(e)) }
+    if !exit_ok(out.status) {
+        return .Err("$program: ${exit_text(out.status)}: ${summarize_stderr(out.stderr)}")
+    }
+    .Ok(out)
+}
+
+test "host env keys include display variables and not the sandbox bus" {
+    let has_display = false
+    for key in HOST_ENV_KEYS {
+        if key == "DBUS_SESSION_BUS_ADDRESS" {
+            assert false
+        }
+        if key == "WAYLAND_DISPLAY" {
+            has_display = true
+        }
+    }
+    assert has_display
+}

@@ -61,8 +61,8 @@ pub fn exit_text(status: std.sys.Exit) -> str {
     }
 }
 
-pub fn run_command(program: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
-    std.sys.Process.run_status(build_command(program, args))?
+pub fn run_command(program: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    std.sys.Process.run_status(host_command(program, args, false))?
 }
 
 fn tag_value(tags: Map<str, str>, key: str) -> str {
@@ -112,7 +112,7 @@ pub fn parse_probe_json(raw: str) -> Result<MediaInfo, str> {
     .Ok(info)
 }
 
-pub fn probe_media(path: str) -> Result<MediaInfo, str> needs { std.sys.Process } {
+pub fn probe_media(path: str) -> Result<MediaInfo, str> needs { std.sys.Process, std.sys.Env } {
     let args = ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", path.clone()]
     let out = try { run_command("ffprobe", vec_from(args))? } catch { e => return .Err("ffprobe: $e") }
     if !exit_ok(out.status) {
@@ -139,7 +139,7 @@ pub fn remove_quiet(path: str) needs { std.sys.Fs } {
     let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
 }
 
-pub fn run_ffmpeg_fallback(primary: Vec<str>, fallback: Vec<str>) -> Result<(), str> needs { std.sys.Process } {
+pub fn run_ffmpeg_fallback(primary: Vec<str>, fallback: Vec<str>) -> Result<(), str> needs { std.sys.Process, std.sys.Env } {
     match run_ffmpeg(primary) {
         .Ok => .Ok(())
         .Err(first) => match run_ffmpeg(fallback) {
@@ -157,7 +157,7 @@ pub fn vec_from(items: [str]) -> Vec<str> {
     out
 }
 
-pub fn run_ffmpeg(args: Vec<str>) -> Result<(), str> needs { std.sys.Process } {
+pub fn run_ffmpeg(args: Vec<str>) -> Result<(), str> needs { std.sys.Process, std.sys.Env } {
     let out = try { run_command("ffmpeg", args)? } catch { e => return .Err("ffmpeg: $e") }
     if !exit_ok(out.status) {
         return .Err("ffmpeg: ${exit_text(out.status)}: ${summarize_stderr(out.stderr)}")
@@ -273,7 +273,7 @@ pub fn build_finalize_args(src: str, tmp: str, info: MediaInfo, source_names: [s
 }
 
 // Waits until size and mtime stop changing and ffprobe reports a positive duration.
-pub fn wait_for_finalized_file(path: str, max_wait_ms: i64, inactivity_ms: i64) -> Result<MediaInfo, str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+pub fn wait_for_finalized_file(path: str, max_wait_ms: i64, inactivity_ms: i64) -> Result<MediaInfo, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let max_wait = if max_wait_ms <= 0 { 600000 } else { max_wait_ms }
     let inactivity = if inactivity_ms <= 0 { 15000 } else { inactivity_ms }
     let start = std.perf.now_ns()
@@ -314,7 +314,7 @@ pub fn wait_for_finalized_file(path: str, max_wait_ms: i64, inactivity_ms: i64) 
     }
 }
 
-pub fn finalize_clip(src: str, dst: str, source_names: [str], trim_seconds: f64) -> Result<MediaInfo, str> needs { std.sys.Fs, std.sys.Process } {
+pub fn finalize_clip(src: str, dst: str, source_names: [str], trim_seconds: f64) -> Result<MediaInfo, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let src_info = probe_media(src)?
     if std.path.parent_view_in(std.path.host_flavor(), dst) is .Some(parent) {
         let parent_owned = parent.clone()
@@ -363,7 +363,7 @@ pub fn build_trim_args(src: str, tmp: str, start: f64, duration: f64, info: Medi
 }
 
 // Re-encodes the active clip to an exact range, preserving every audio track.
-pub fn trim_exact(src: str, dst: str, start: f64, end: f64, info: MediaInfo) -> Result<MediaInfo, str> needs { std.sys.Fs, std.sys.Process } {
+pub fn trim_exact(src: str, dst: str, start: f64, end: f64, info: MediaInfo) -> Result<MediaInfo, str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let real_start = if start > 0.0 { start } else { 0.0 }
     if end <= real_start {
         return .Err("trim end must be greater than start")
@@ -431,7 +431,7 @@ pub fn build_share_args(src: str, tmp: str, spec: SharePreset, nvenc: bool) -> V
     args
 }
 
-pub fn encode_share(src: str, dst: str, preset: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+pub fn encode_share(src: str, dst: str, preset: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let spec = SharePreset { id: "", label: "", max_w: 0, bitrate: 0 }
     let found = false
     for p in share_presets() {
@@ -466,7 +466,7 @@ pub fn encode_share(src: str, dst: str, preset: str) -> Result<(), str> needs { 
     rename_file(tmp, dst)
 }
 
-pub fn generate_thumbnail(src: str, dst: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+pub fn generate_thumbnail(src: str, dst: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     if std.path.parent_view_in(std.path.host_flavor(), dst) is .Some(parent) {
         let parent_owned = parent.clone()
         let _ = try { std.sys.Fs.make_dir_all(parent_owned)?; true } catch { _ => false }
@@ -480,7 +480,7 @@ pub fn generate_thumbnail(src: str, dst: str) -> Result<(), str> needs { std.sys
     rename_file(tmp, dst)
 }
 
-pub fn ensure_thumbnail(src: str, dst: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+pub fn ensure_thumbnail(src: str, dst: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let maybe: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.stat(dst)?) } catch { std.sys.IoError { .. } => Option.None }
     if maybe is .Some(st) {
         if st.len > 0 {
