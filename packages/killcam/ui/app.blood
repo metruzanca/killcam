@@ -200,12 +200,11 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
     let topbar_st = v.style(ui.Style {
         bg: .Some(t.surface)
-        pad: ui.Insets { left: 14.0, top: 8.0, right: 14.0, bottom: 8.0 }
+        pad: ui.Insets { left: 14.0, top: 8.0, right: 8.0, bottom: 8.0 }
     })
     let line_st = v.style(ui.Style { bg: .Some(t.border) })
     let title_st = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let hint_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     let error_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(255u8, 120u8, 120u8, 1.0)) })
     let ok_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.accent) })
     v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -229,8 +228,7 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
                 }
                 v.text("status", status_text, if !s.status.error.is_empty() { error_st } else { muted_st })
                 v.space()
-                v.text("drag_hint", "Drag to move", hint_st)
-                small_secondary_button(mut v, "close_window", "Close", Msg.CloseWindow, false)
+                ui.kit.icon_button(mut v, "close_window", "Close", "xmark", .Sm, .Ghost, .Dark, Msg.CloseWindow)
             }
             v.rect("topbar_line", ui.Box { w: .Fill, h: .Fixed(1.0), style: line_st })
             v.col("content", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>

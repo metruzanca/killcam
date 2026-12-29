@@ -122,7 +122,12 @@ pub fn button<Msg>(mut v: ui.View<Msg>, key: str, label: str, spec: ButtonStyle,
         })
         return
     }
-    let (hover_bg, pressed_bg) = kit_button_fill_states(bg, fg)
+    let t = kit_theme(theme)
+    let (hover_bg, pressed_bg) = if spec.kind is ButtonKind.Ghost {
+        (Option.Some(t.text.with_alpha(BUTTON_HOVER_ALPHA)), Option.Some(t.text.with_alpha(BUTTON_PRESSED_ALPHA)))
+    } else {
+        kit_button_fill_states(bg, fg)
+    }
     let id = v.scope_id().child(key)
     let st = v.style(ui.Style {
         font
@@ -190,7 +195,12 @@ fn kit_button_fill_states(bg: ui.Color, fg: ui.Color) -> (Option<ui.Color>, Opti
 /// hit target, focus ring, and accessible `label`, with a centered decorative symbol overlay.
 pub fn icon_button<Msg>(mut v: ui.View<Msg>, key: str, label: str, symbol: str, size: ButtonSize, kind: ButtonKind, theme: ui.tokens.Theme, move msg: Msg) {
     let (bg, fg, border, border_w) = button_colors(theme, kind)
-    let (hover_bg, pressed_bg) = kit_button_fill_states(bg, fg)
+    let t = kit_theme(theme)
+    let (hover_bg, pressed_bg) = if kind is ButtonKind.Ghost {
+        (Option.Some(t.text.with_alpha(BUTTON_HOVER_ALPHA)), Option.Some(t.text.with_alpha(BUTTON_PRESSED_ALPHA)))
+    } else {
+        kit_button_fill_states(bg, fg)
+    }
     let m = size.metrics()
     let side = m.h
     let inset = (side - m.icon_box) * 0.5
