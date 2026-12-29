@@ -26,7 +26,27 @@ static uint32_t g_icon_w = 0, g_icon_h = 0;
 static int g_pending_action = 0;
 static int g_registered = 0;
 static char g_tooltip[512] = "Killcam";
+static char g_icon_name[96] = "io.github.metruzanca.Killcam-white";
+static char g_idle_icon_name[96] = "io.github.metruzanca.Killcam-white";
+static int g_saving = 0;
 static uint64_t g_last_register_ms = 0;
+
+static int desktop_is_gnome(void) {
+    static const char *keys[] = { "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION" };
+    int saw = 0;
+    for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
+        const char *v = getenv(keys[k]);
+        if (!v || !*v) continue;
+        saw = 1;
+        char buf[256];
+        size_t n = strlen(v);
+        if (n >= sizeof(buf)) n = sizeof(buf) - 1;
+        for (size_t i = 0; i < n; i++) buf[i] = (char)((v[i] >= 'A' && v[i] <= 'Z') ? v[i] + 32 : v[i]);
+        buf[n] = '\0';
+        if (strstr(buf, "gnome") != NULL) return 1;
+    }
+    return saw ? 0 : 1;
+}
 
 static uint64_t now_ms(void) {
     struct timespec ts;
@@ -74,10 +94,15 @@ static void append_pixmap_array(DBusMessageIter *it) {
         dbus_message_iter_append_basic(&st, DBUS_TYPE_INT32, &w);
         dbus_message_iter_append_basic(&st, DBUS_TYPE_INT32, &h);
         dbus_message_iter_open_container(&st, DBUS_TYPE_ARRAY, "y", &bytes);
-        size_t len = (size_t)g_icon_w * (size_t)g_icon_h * 4u;
-        for (size_t i = 0; i < len; i++) {
-            uint8_t b = g_icon_argb[i];
-            dbus_message_iter_append_basic(&bytes, DBUS_TYPE_BYTE, &b);
+        size_t count = (size_t)g_icon_w * (size_t)g_icon_h;
+        for (size_t i = 0; i < count; i++) {
+            uint8_t b = g_icon_argb[i * 4u + 0u];
+            uint8_t g = g_icon_argb[i * 4u + 1u];
+            uint8_t r = g_icon_argb[i * 4u + 2u];
+            uint8_t a = g_icon_argb[i * 4u + 3u];
+            if (g_saving && a > 0u) { b = 0x24u; g = 0x1bu; r = 0xe0u; }
+            uint8_t px[4] = { b, g, r, a };
+            for (size_t j = 0; j < 4u; j++) dbus_message_iter_append_basic(&bytes, DBUS_TYPE_BYTE, &px[j]);
         }
         dbus_message_iter_close_container(&st, &bytes);
         dbus_message_iter_close_container(&arr, &st);
@@ -108,7 +133,7 @@ static void write_property_value(DBusMessageIter *it, const char *name) {
         const char *v = MENU_PATH;
         dbus_message_iter_append_basic(it, DBUS_TYPE_OBJECT_PATH, &v);
     } else if (strcmp(name, "IconName") == 0) {
-        const char *v = "io.github.metruzanca.Killcam";
+        const char *v = g_icon_name;
         dbus_message_iter_append_basic(it, DBUS_TYPE_STRING, &v);
     } else if (strcmp(name, "AttentionIconName") == 0 || strcmp(name, "OverlayIconName") == 0 ||
                strcmp(name, "IconThemePath") == 0) {
@@ -456,6 +481,44 @@ static void register_with_watcher(void) {
     dbus_message_unref(m);
 }
 
+static void emit_icon_changed(void) {
+    if (!g_conn) return;
+    DBusMessage *changed = dbus_message_new_signal(SNI_PATH, PROP_IFACE, "PropertiesChanged");
+    if (changed) {
+        DBusMessageIter it, dict, de, var, invalid;
+        dbus_message_iter_init_append(changed, &it);
+        const char *iface = SNI_IFACE;
+        dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &iface);
+        dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict);
+        const char *key = "IconName";
+        dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, NULL, &de);
+        dbus_message_iter_append_basic(&de, DBUS_TYPE_STRING, &key);
+        dbus_message_iter_open_container(&de, DBUS_TYPE_VARIANT, "s", &var);
+        const char *value = g_icon_name;
+        dbus_message_iter_append_basic(&var, DBUS_TYPE_STRING, &value);
+        dbus_message_iter_close_container(&de, &var);
+        dbus_message_iter_close_container(&dict, &de);
+        key = "IconPixmap";
+        dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, NULL, &de);
+        dbus_message_iter_append_basic(&de, DBUS_TYPE_STRING, &key);
+        dbus_message_iter_open_container(&de, DBUS_TYPE_VARIANT, "a(iiay)", &var);
+        append_pixmap_array(&var);
+        dbus_message_iter_close_container(&de, &var);
+        dbus_message_iter_close_container(&dict, &de);
+        dbus_message_iter_close_container(&it, &dict);
+        dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "s", &invalid);
+        dbus_message_iter_close_container(&it, &invalid);
+        dbus_connection_send(g_conn, changed, NULL);
+        dbus_message_unref(changed);
+    }
+    DBusMessage *new_icon = dbus_message_new_signal(SNI_PATH, SNI_IFACE, "NewIcon");
+    if (new_icon) {
+        dbus_connection_send(g_conn, new_icon, NULL);
+        dbus_message_unref(new_icon);
+    }
+    dbus_connection_flush(g_conn);
+}
+
 int32_t killcam_tray_start(const uint8_t *icon, size_t icon_len, uint64_t w, uint64_t h) {
     if (g_conn) return 1;
     g_icon_w = (uint32_t)w;
@@ -483,6 +546,9 @@ int32_t killcam_tray_start(const uint8_t *icon, size_t icon_len, uint64_t w, uin
         return 0;
     }
     dbus_connection_set_exit_on_disconnect(g_conn, FALSE);
+    snprintf(g_idle_icon_name, sizeof(g_idle_icon_name), "%s",
+             desktop_is_gnome() ? "io.github.metruzanca.Killcam-white" : "io.github.metruzanca.Killcam-symbolic");
+    snprintf(g_icon_name, sizeof(g_icon_name), "%s", g_saving ? "io.github.metruzanca.Killcam-recording" : g_idle_icon_name);
     snprintf(g_bus_name, sizeof(g_bus_name), "org.kde.StatusNotifierItem-killcam-1");
     int ret = dbus_bus_request_name(g_conn, g_bus_name,
                                     DBUS_NAME_FLAG_DO_NOT_QUEUE | DBUS_NAME_FLAG_ALLOW_REPLACEMENT, &err);
@@ -518,6 +584,14 @@ void killcam_tray_set_tooltip(const uint8_t *text, size_t len) {
     size_t n = len < sizeof(g_tooltip) - 1 ? len : sizeof(g_tooltip) - 1;
     if (text && n > 0) memcpy(g_tooltip, text, n);
     g_tooltip[n] = '\0';
+}
+
+void killcam_tray_set_saving(int32_t saving) {
+    int next = saving != 0 ? 1 : 0;
+    if (g_saving == next) return;
+    g_saving = next;
+    snprintf(g_icon_name, sizeof(g_icon_name), "%s", g_saving ? "io.github.metruzanca.Killcam-recording" : g_idle_icon_name);
+    emit_icon_changed();
 }
 
 void killcam_tray_stop(void) {

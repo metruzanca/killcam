@@ -4,6 +4,7 @@ pub extern service Tray {
     fn start(icon: [u8], w: u64, h: u64) -> i32 = "killcam_tray_start"
     fn poll() -> i32 = "killcam_tray_poll"
     fn set_tooltip(text: [u8]) = "killcam_tray_set_tooltip"
+    fn set_saving(saving: i32) = "killcam_tray_set_saving"
     fn stop() = "killcam_tray_stop"
 }
 
@@ -18,6 +19,10 @@ pub fn tray_poll() -> i32 needs { Tray } {
 pub fn tray_set_tooltip(text: str) needs { Tray } {
     let bytes = std.bytes.of_str(text)
     Tray.set_tooltip(bytes)
+}
+
+pub fn tray_set_saving(saving: bool) needs { Tray } {
+    Tray.set_saving(if saving { 1 } else { 0 })
 }
 
 pub fn tray_stop() needs { Tray } {

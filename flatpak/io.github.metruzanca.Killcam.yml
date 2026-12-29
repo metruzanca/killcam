@@ -52,6 +52,9 @@ modules:
         install -Dm644 data/io.github.metruzanca.Killcam.desktop /app/share/applications/io.github.metruzanca.Killcam.desktop
         install -Dm644 data/io.github.metruzanca.Killcam.metainfo.xml /app/share/metainfo/io.github.metruzanca.Killcam.metainfo.xml
         install -Dm644 data/icons/io.github.metruzanca.Killcam.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Killcam.svg
+        install -Dm644 data/icons/io.github.metruzanca.Killcam-white.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Killcam-white.svg
+        install -Dm644 data/icons/io.github.metruzanca.Killcam-symbolic.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Killcam-symbolic.svg
+        install -Dm644 data/icons/io.github.metruzanca.Killcam-recording.svg /app/share/icons/hicolor/scalable/apps/io.github.metruzanca.Killcam-recording.svg
     sources:
       - type: dir
         path: ..
