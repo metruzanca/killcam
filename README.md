@@ -11,13 +11,19 @@ Ported and tested in Blood:
 - `killcamd` daemon with Unix-socket JSON IPC, auto-restarting recorder supervision, queued save handling, game tag detection, `ffprobe` metadata, exact trims with NVENC then libx264 fallback, derived Mix track, thumbnails, versions, restore, delete, reveal, settings, S3 SigV4 signing and upload, sound chime, evdev hotkey polling, autostart file, and audio device/stream listing.
 - `killcamctl` CLI for every daemon method.
 - Core domain modules with parity tests: config and secrets, sidecar library, clip naming and timestamps, tags, game list, audio track builder, ffmpeg arguments, share presets, S3 SigV4.
-- `share-proxy`, the native UI, and the tray icon are not ported yet.
+- Native `pkg/ui` window (`killcam`) with clip library, metadata and tag editing, trim, versions, restore, share/upload status, delete confirmation, settings, and live 500 ms polling.
+- Native UI and daemon build in the Nix shell with a vendored `pkg/ui` snapshot and `wgpu-native`.
+
+Not ported yet: embedded video playback in the UI, the tray icon, and `share-proxy`.
 
 ## Build and run
 
+Enter the development shell first (keeps Clang, wgpu-native, GStreamer, ffmpeg and fonts consistent):
+
 ```sh
+nix-shell
 mise check      # blood check and blood test
-mise build      # bin/killcamctl and bin/killcamd
+mise build      # bin/killcam, bin/killcamctl and bin/killcamd
 mise smoke      # fake GSR + real ffmpeg end-to-end daemon smoke test
 ```
 
@@ -25,6 +31,7 @@ The host needs `gpu-screen-recorder` and `gsr-cli` (gpu-screen-recorder 6.1.x), 
 
 ```sh
 bin/killcamd &
+bin/killcam &
 bin/killcamctl status
 bin/killcamctl save
 bin/killcamctl list
@@ -51,11 +58,14 @@ Sidecars use the existing `ClipMeta` schema, including `shares` records and `_vN
 
 ## Layout
 
-- `core/`: config, library, media commands, upload signing, audio tracks, games, timestamps, keys
-- `platform/`: recorder process management, evdev hotkeys, chime, audio/stream queries, autostart, S3 transport
-- `rpc/`: JSON line protocol and client over `std.sys.Unix`
-- `daemon/`: `killcamd`
-- `cli/`: `killcamctl`
+- `packages/killcam/core/`: config, library, media commands, upload signing, audio tracks, games, timestamps, keys
+- `packages/killcam/platform/`: recorder process management, evdev hotkeys, chime, audio/stream queries, autostart, S3 transport
+- `packages/killcam/rpc/`: JSON line protocol and client over `std.sys.Unix`
+- `packages/killcam/daemon/`: `killcamd`
+- `packages/killcam/cli/`: `killcamctl`
+- `packages/killcam/ui/`: `killcam` native `pkg/ui` app
+- `third_party/`: vendored Blood `ui` and its dependencies for local native builds
+- `shell.nix`: Nix development shell
 - `scripts/smoke-daemon.sh`: end-to-end daemon test
 - `docs/adr/`: design decisions
 

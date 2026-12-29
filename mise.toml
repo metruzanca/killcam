@@ -1,13 +1,16 @@
 [tasks.check]
 description = "Type-check and test the Blood packages"
-run = "blood check && blood test"
+run = "nix-shell --run 'blood check && blood test'"
 
 [tasks.build]
-description = "Build killcamctl and killcamd into bin/"
+description = "Build killcam, killcamctl and killcamd into bin/"
 run = '''
 mkdir -p bin
+nix-shell --run '
+blood build killcam.gui.main -o bin/killcam
 blood build killcam.cli.main -o bin/killcamctl
 blood build killcam.daemon.main -o bin/killcamd
+'
 '''
 
 [tasks.smoke]

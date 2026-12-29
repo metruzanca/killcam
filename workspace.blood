@@ -1,0 +1,21 @@
+Workspace {
+    members: [
+        "packages/*",
+        "third_party/abi",
+        "third_party/color",
+        "third_party/gpu",
+        "third_party/motion",
+        "third_party/ui",
+        "third_party/ui_authority",
+        "third_party/ui_doc",
+        "third_party/ui_handoff",
+        "third_party/ui_render_plan",
+        "third_party/ui_tokens",
+        "third_party/ui_app",
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

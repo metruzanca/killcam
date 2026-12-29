@@ -226,3 +226,88 @@ test "bundled games include a known title" {
     let matched = match_process(all_games([]), ["Overwatch.exe"])
     assert matched == "Overwatch 2"
 }
+
+// Settings textarea format: one game per line "Display Name | match1, match2".
+pub fn parse_custom_games(text: str) -> Result<Vec<CustomGame>, str> {
+    let out: Vec<CustomGame> = []
+    let line_no: u64 = 0
+    for raw in text.split("\n") {
+        line_no += 1
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let pair = try { std.text.split_once(line, "|")? } catch { std.NotFound { .. } => return .Err("line ${line_no}: expected Name | match1, match2") }
+        let name = pair.before.trim()
+        if name.is_empty() {
+            return .Err("line ${line_no}: missing game name")
+        }
+        let matches: Vec<str> = []
+        for item in pair.after.split(",") {
+            let m = item.trim()
+            if !m.is_empty() {
+                matches.push(m.clone())
+            }
+        }
+        if matches.is_empty() {
+            return .Err("line ${line_no}: missing match patterns")
+        }
+        out.push(CustomGame { name: name.clone(), matches })
+    }
+    .Ok(out)
+}
+
+pub fn format_custom_games(games: [CustomGame]) -> str {
+    let out = ""
+    for g in games {
+        if g.name.is_empty() || g.matches.is_empty() {
+            continue
+        }
+        out.push("${g.name} | ${std.text.join(g.matches, ", ")}\n")
+    }
+    out
+}
+
+pub fn parse_custom_games_inline(text: str) -> Result<Vec<CustomGame>, str> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() {
+        return .Ok(Vec.new())
+    }
+    let joined = ""
+    for part in trimmed.split(";") {
+        let p = part.trim()
+        if p.is_empty() {
+            continue
+        }
+        if !joined.is_empty() {
+            joined.push("\n")
+        }
+        joined.push(p)
+    }
+    parse_custom_games(joined)
+}
+
+pub fn format_custom_games_inline(games: [CustomGame]) -> str {
+    let out = ""
+    for raw in format_custom_games(games).split("\n") {
+        let line = raw.trim()
+        if line.is_empty() {
+            continue
+        }
+        if !out.is_empty() {
+            out.push("; ")
+        }
+        out.push(line)
+    }
+    out
+}
+
+test "parses and formats custom games inline" {
+    let games = match parse_custom_games_inline("My Game | mygame, my-game.exe; Other | other") {
+        .Ok(v) => v
+        .Err(_) => Vec.new()
+    }
+    assert games.len() == 2
+    assert games[0].matches == ["mygame", "my-game.exe"]
+    assert format_custom_games_inline(games) == "My Game | mygame, my-game.exe; Other | other"
+}
