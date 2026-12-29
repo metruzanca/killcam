@@ -1,0 +1,378 @@
+namespace share_proxy
+
+struct Config {
+    bucket: str = ""
+    endpoint: str = ""
+    r#region: str = "auto"
+    access_key: str = ""
+    secret_key: str = ""
+    path_style: bool = false
+    allowed_prefix: str = ""
+    expiry_secs: u64 = 3600
+    port: u16 = 8080
+    max_bytes: u64 = 536870912
+}
+
+fn env_value(name: str) -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var(name) {
+        .Some(v) => {
+            let t = v.trim()
+            if t.is_empty() { .None } else { .Some(t.clone()) }
+        }
+        .None => .None
+    }
+}
+
+fn env_first(names: [str]) -> Option<str> needs { std.sys.Env } {
+    for name in names {
+        if env_value(name.clone()) is .Some(v) {
+            return .Some(v)
+        }
+    }
+    .None
+}
+
+fn parse_bool(value: Option<str>, default: bool) -> bool {
+    match value {
+        .Some(raw) => {
+            let low = std.text.ascii_lower_str(raw.trim())
+            low == "1" || low == "true" || low == "yes" || low == "on"
+        }
+        .None => default
+    }
+}
+
+fn load_config() -> Result<Config, str> needs { std.sys.Env } {
+    let bucket = env_value("BUCKET") ?? return .Err("missing BUCKET")
+    let endpoint = env_value("ENDPOINT") ?? return .Err("missing ENDPOINT")
+    let region_name = env_value("REGION") ?? (env_value("AWS_REGION") ?? "auto")
+    let access_key = env_first(["READ_ONLY_ACCESS_KEY_ID", "ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID"]) ?? return .Err("missing ACCESS_KEY_ID or READ_ONLY_ACCESS_KEY_ID")
+    let secret_key = env_first(["READ_ONLY_SECRET_ACCESS_KEY", "SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"]) ?? return .Err("missing SECRET_ACCESS_KEY or READ_ONLY_SECRET_ACCESS_KEY")
+    let path_style = parse_bool(env_value("S3_PATH_STYLE"), false)
+    let allowed_prefix = trim_slashes(env_value("ALLOWED_PREFIX") ?? "")
+    let expiry_secs = match env_value("PRESIGN_EXPIRY_SECS") {
+        .Some(raw) => {
+            let n = try { std.num.parse_u64(raw)? } catch { _ => return .Err("invalid PRESIGN_EXPIRY_SECS") }
+            std.num.clamp(n, 60, 604800)
+        }
+        .None => 3600
+    }
+    let port = match env_value("PORT") {
+        .Some(raw) => {
+            let n = try { std.num.parse_u64(raw)? } catch { _ => return .Err("invalid PORT") }
+            if n > 65535 { return .Err("invalid PORT") }
+            n.to_u16()
+        }
+        .None => 8080u16
+    }
+    let max_bytes = match env_value("PROXY_MAX_BYTES") {
+        .Some(raw) => try { std.num.parse_u64(raw)? } catch { _ => return .Err("invalid PROXY_MAX_BYTES") }
+        .None => 536870912
+    }
+    .Ok(Config { bucket, endpoint, r#region: region_name, access_key, secret_key, path_style, allowed_prefix, expiry_secs, port, max_bytes })
+}
+
+fn hex_encode(bytes: [u8]) -> str {
+    let out = ""
+    let hex: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102]
+    for b in bytes {
+        out.push_byte(hex[(b >> 4).to_u64()])
+        out.push_byte(hex[(b & 15).to_u64()])
+    }
+    out
+}
+
+fn percent_encode(value: str, encode_slash: bool) -> str {
+    let out = ""
+    let hex: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70]
+    let i: u64 = 0
+    while i < value.len() {
+        let b = value.byte(i)
+        let unreserved = (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~'
+        if unreserved {
+            out.push_byte(b)
+        } else if b == '/' && !encode_slash {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex[(b >> 4).to_u64()])
+            out.push_byte(hex[(b & 15).to_u64()])
+        }
+        i += 1
+    }
+    out
+}
+
+fn encode_key_path(key: str) -> str {
+    let out = ""
+    let first = true
+    for seg in key.split("/") {
+        if !first { out.push("/") }
+        first = false
+        out.push(percent_encode(seg, true))
+    }
+    out
+}
+
+fn trim_slashes(text: str) -> str {
+    let out = text.trim().clone()
+    while out.starts_with("/") { out = out[1..out.len()].clone() }
+    while out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    out
+}
+
+struct UrlParts {
+    scheme: str
+    host: str
+    port: str
+    path: str
+}
+
+fn parse_url(raw: str) -> Option<UrlParts> {
+    let trimmed = raw.trim()
+    let scheme_end = trimmed.find("://") ?? return .None
+    if scheme_end == 0 { return .None }
+    let scheme = trimmed[0..scheme_end].clone()
+    let rest = trimmed[scheme_end + 3..trimmed.len()].clone()
+    let slash = rest.find("/") ?? rest.len()
+    let authority = rest[0..slash].clone()
+    if authority.is_empty() { return .None }
+    let path = if slash < rest.len() { rest[slash..rest.len()].clone() } else { "" }
+    let colon = authority.rfind(":") ?? authority.len()
+    let host = authority[0..colon].clone()
+    let port = if colon < authority.len() { authority[colon + 1..authority.len()].clone() } else { "" }
+    if host.is_empty() { return .None }
+    .Some(UrlParts { scheme, host, port, path })
+}
+
+fn format_authority(host: str, port: str) -> str {
+    if port.is_empty() { host.clone() } else { "$host:$port" }
+}
+
+fn validate_key(cfg: Config, key: str) -> Result<(), str> {
+    if key.is_empty() || key.starts_with("/") || key.ends_with("/") || key.contains("\0") {
+        return .Err("invalid object key")
+    }
+    for seg in key.split("/") {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains("\\") {
+            return .Err("invalid object key")
+        }
+    }
+    if !cfg.allowed_prefix.is_empty() {
+        let p = cfg.allowed_prefix
+        if key != p && !key.starts_with("$p/") {
+            return .Err("object key is outside the allowed prefix")
+        }
+    }
+    .Ok(())
+}
+
+fn hmac_sha256(key: [u8], data: [u8]) -> [u8; 32] {
+    std.crypto.hmac_sha256(key, data)
+}
+
+fn presign_at(cfg: Config, method: str, key: str, now_secs: i64) -> Result<str, str> {
+    let endpoint = parse_url(cfg.endpoint) ?? return .Err("invalid ENDPOINT")
+    let base_path = trim_slashes(endpoint.path)
+    let encoded_key = encode_key_path(key)
+    let authority = if cfg.path_style {
+        format_authority(endpoint.host, endpoint.port)
+    } else {
+        let prefix = "${cfg.bucket}."
+        let virtual_host = if endpoint.host.starts_with(prefix) { endpoint.host.clone() } else { "$prefix${endpoint.host}" }
+        format_authority(virtual_host, endpoint.port)
+    }
+    let canonical_uri = if cfg.path_style {
+        let bucket = percent_encode(cfg.bucket, true)
+        if base_path.is_empty() { "/$bucket/$encoded_key" } else { "/$base_path/$bucket/$encoded_key" }
+    } else if base_path.is_empty() {
+        "/$encoded_key"
+    } else {
+        "/$base_path/$encoded_key"
+    }
+    let dt = std.time.at_offset(std.time.Timestamp { ns: now_secs * 1000000000 }, 0)
+    let amz_date = std.time.format_civil(dt, "%Y%m%dT%H%M%SZ")
+    let date_stamp = std.time.format_civil(dt, "%Y%m%d")
+    let scope = "$date_stamp/${cfg.r#region}/s3/aws4_request"
+    let credential = "${cfg.access_key}/$scope"
+    let canonical_query = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=${percent_encode(credential, true)}&X-Amz-Date=${percent_encode(amz_date, true)}&X-Amz-Expires=${cfg.expiry_secs}&X-Amz-SignedHeaders=host"
+    let canonical_headers = "host:$authority\n"
+    let signed_headers = "host"
+    let canonical_request = "${method}\n${canonical_uri}\n${canonical_query}\n${canonical_headers}\n${signed_headers}\nUNSIGNED-PAYLOAD"
+    let string_to_sign = "AWS4-HMAC-SHA256\n${amz_date}\n${scope}\n${hex_encode(std.crypto.sha256(std.bytes.of_str(canonical_request)))}"
+    let k_date = hmac_sha256(std.bytes.of_str("AWS4${cfg.secret_key}"), std.bytes.of_str(date_stamp))
+    let k_region = hmac_sha256(k_date, std.bytes.of_str(cfg.r#region))
+    let k_service = hmac_sha256(k_region, std.bytes.of_str("s3"))
+    let k_signing = hmac_sha256(k_service, std.bytes.of_str("aws4_request"))
+    let signature = hex_encode(hmac_sha256(k_signing, std.bytes.of_str(string_to_sign)))
+    .Ok("${endpoint.scheme}://${authority}${canonical_uri}?${canonical_query}&X-Amz-Signature=${signature}")
+}
+
+fn sanitize_filename(key: str) -> str {
+    let name: str = match std.path.file_name_view_in(std.path.host_flavor(), key) {
+        .Some(v) => "$v"
+        .None => "video.mp4"
+    }
+    let out = ""
+    let i: u64 = 0
+    while i < name.len() {
+        let b = name.byte(i)
+        if b == '"' || b == '\\' || b < 32u8 {
+            out.push_byte('_')
+        } else {
+            out.push_byte(b)
+        }
+        i += 1
+    }
+    if out.is_empty() { "video.mp4" } else { out }
+}
+
+layer ProxyApp(config: Config): http.App needs { http.Client, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(http.Method.Get, "/healthz", 0u32)?
+        b.add(http.Method.Get, "/*key", 1u32)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) {
+            return answer
+        }
+        if req.route_id() == 0u32 {
+            return http.Response.text(200, "ok\n")
+        }
+        let key: str = req.param(0u64) ?? ""
+        if validate_key(config, key.clone()) is .Err(msg) {
+            return http.Response.text(400, "$msg\n")
+        }
+        let is_head = req.method() is .Head
+        let method_name = if is_head { "HEAD" } else { "GET" }
+        let now_secs = std.sys.Clock.wall().ns / 1000000000
+        let location = match presign_at(config, method_name, key.clone(), now_secs) {
+            .Ok(v) => v
+            .Err(_) => return http.Response.text(500, "could not sign URL\n")
+        }
+        let req0 = if is_head { http.ClientRequest.head(location) } else { http.ClientRequest.get(location) }
+        let req1 = if is_head {
+            req0
+        } else {
+            match req.header("Range") {
+                .Some(range) => try { req0.with_header("Range", range)? } catch { _ => return http.Response.text(400, "invalid Range header\n") }
+                .None => req0
+            }
+        }
+        let upstream_req = req1.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 30000, total_ms: 300000, idle_ms: 30000 }).with_max_response_bytes(config.max_bytes)
+        let resp = try { http.Client.execute(upstream_req)? } catch { _ => return http.Response.text(502, "could not reach object storage\n") }
+        if resp.status == 404u16 {
+            return http.Response.text(404, "object not found\n")
+        }
+        if !(resp.status == 200u16 || resp.status == 206u16 || resp.status == 416u16) {
+            return http.Response.text(502, "object storage request failed\n")
+        }
+        let default_ct = if std.text.lower(key.clone()).ends_with(".mp4") { "video/mp4" } else { "application/octet-stream" }
+        let content_type = resp.header("Content-Type") ?? default_ct
+        let content_length = resp.header("Content-Length") ?? "0"
+        let clen = try { std.num.parse_u64(content_length.trim())? } catch { _ => 0u64 }
+        let filename = sanitize_filename(key)
+        let disposition = "inline; filename=\"$filename\""
+        let content_range = resp.header("Content-Range")
+        let accept_ranges = resp.header("Accept-Ranges")
+        let etag = resp.header("ETag")
+        let last_modified = resp.header("Last-Modified")
+        let body = if is_head { http.Body.SizedEmpty(clen) } else { http.Body.Bytes(resp.body) }
+        let out = http.Response { status: resp.status, content_type, headers: "", body }
+        if content_range is .Some(v) { out = out.with_header("Content-Range", v) }
+        if accept_ranges is .Some(v) { out = out.with_header("Accept-Ranges", v) } else { out = out.with_header("Accept-Ranges", "bytes") }
+        if etag is .Some(v) { out = out.with_header("ETag", v) }
+        if last_modified is .Some(v) { out = out.with_header("Last-Modified", v) }
+        out = out.with_header("Content-Disposition", disposition)
+        out = out.with_header("Cache-Control", "public, max-age=300")
+        return out
+        http.Response.text(400, "invalid Range header\n")
+    }
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client } {
+    let config = match load_config() {
+        .Ok(v) => v
+        .Err(err) => {
+            std.sys.Stdio.eprintln("share-proxy: $err")
+            return 1
+        }
+    }
+    let listen_msg = "share-proxy: listening on 0.0.0.0:${config.port} for bucket ${config.bucket}\n"
+    let _ = try { std.sys.Stdio.write_err_bytes(std.bytes.of_str(listen_msg))?; true } catch { _ => false }
+    provide { ProxyApp(config.clone()) } {
+        let served = try {
+            http.serve_with(config.port, http.ServeOptions { addr: http.ANY_ADDR }, { _ms: u64 => http.TickAction.Continue })?
+            true
+        } catch {
+            _ => false,
+        }
+        if served {
+            0
+        } else {
+            std.sys.Stdio.eprintln("share-proxy: serve failed")
+            1
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { http.Client.Host } {
+        run()
+    }
+}
+
+fn test_config(path_style: bool) -> Config {
+    Config {
+        bucket: "my-bucket-hash"
+        endpoint: "https://t3.storageapi.dev"
+        r#region: "auto"
+        access_key: "AKID"
+        secret_key: "SECRET"
+        path_style
+        allowed_prefix: "clips"
+        expiry_secs: 3600
+        port: 8080
+    }
+}
+
+test "validates keys and prefix" {
+    let cfg = test_config(false)
+    assert validate_key(cfg, "clips/one/file.mp4").is_ok()
+    assert validate_key(cfg, "clips").is_ok()
+    assert validate_key(cfg, "other/file.mp4").is_err()
+    assert validate_key(cfg, "clips/../secret").is_err()
+    assert validate_key(cfg, "/clips/file.mp4").is_err()
+    assert validate_key(cfg, "clips//file.mp4").is_err()
+    assert validate_key(cfg, "").is_err()
+}
+
+test "presigns virtual-host and path-style urls" {
+    let virtual = match presign_at(test_config(false), "GET", "clips/a b.mp4", 1700000000) {
+        .Ok(v) => v
+        .Err(_) => ""
+    }
+    assert virtual == "https://my-bucket-hash.t3.storageapi.dev/clips/a%20b.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKID%2F20231114%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=20231114T221320Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=f34bc694ffc831dbc81e17fa9279488eb58bd30ca5d852bfd13c55d2c6ea0cda"
+    let path_style = match presign_at(test_config(true), "GET", "clips/a b.mp4", 1700000000) {
+        .Ok(v) => v
+        .Err(_) => ""
+    }
+    assert path_style == "https://t3.storageapi.dev/my-bucket-hash/clips/a%20b.mp4?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKID%2F20231114%2Fauto%2Fs3%2Faws4_request&X-Amz-Date=20231114T221320Z&X-Amz-Expires=3600&X-Amz-SignedHeaders=host&X-Amz-Signature=0421afe0eae9804c58e1496a201bb053f96537b923d6836b1e3fd1341e93cf24"
+    let head = match presign_at(test_config(false), "HEAD", "clips/a b.mp4", 1700000000) {
+        .Ok(v) => v
+        .Err(_) => ""
+    }
+    assert head != virtual && head.contains("X-Amz-Signature=")
+}
+
+test "does not double-prefix bucket subdomain" {
+    let cfg = test_config(false)
+    cfg.endpoint = "https://my-bucket-hash.t3.storageapi.dev"
+    let url = match presign_at(cfg, "GET", "clips/a.mp4", 1700000000) {
+        .Ok(v) => v
+        .Err(_) => ""
+    }
+    assert url.starts_with("https://my-bucket-hash.t3.storageapi.dev/clips/a.mp4?")
+    assert !url.contains("my-bucket-hash.my-bucket-hash")
+}

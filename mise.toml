@@ -10,6 +10,7 @@ nix-shell --run '
 blood build killcam.gui.main -o bin/killcam
 blood build killcam.cli.main -o bin/killcamctl
 blood build killcam.daemon.main -o bin/killcamd
+blood build share_proxy.main -o bin/share-proxy
 '
 '''
 
