@@ -197,46 +197,48 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
     let hint_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     let error_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ui.Color.srgb(255u8, 120u8, 120u8, 1.0)) })
     let ok_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.accent) })
-    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
-        v.row("topbar", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: topbar_st }) { mut v =>
-            v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
-                match ev.kind {
-                    .Start => .Some(Msg.WindowDragStart)
-                    _ => .None
+    v.stack("root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("shell", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: root }) { mut v =>
+            v.row("topbar", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: topbar_st }) { mut v =>
+                v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+                    match ev.kind {
+                        .Start => .Some(Msg.WindowDragStart)
+                        _ => .None
+                    }
+                })
+                v.text("app_title", "Killcam", title_st)
+                let status_text = if !s.status.error.is_empty() {
+                    "Recorder error: ${s.status.error}"
+                } else if s.status.saving {
+                    "Saving clip..."
+                } else if s.status.healthy {
+                    "Recording"
+                } else {
+                    "Recorder starting"
                 }
-            })
-            v.text("app_title", "Killcam", title_st)
-            let status_text = if !s.status.error.is_empty() {
-                "Recorder error: ${s.status.error}"
-            } else if s.status.saving {
-                "Saving clip..."
-            } else if s.status.healthy {
-                "Recording"
-            } else {
-                "Recorder starting"
+                v.text("status", status_text, if !s.status.error.is_empty() { error_st } else { muted_st })
+                v.space()
+                v.text("drag_hint", "Drag to move", hint_st)
             }
-            v.text("status", status_text, if !s.status.error.is_empty() { error_st } else { muted_st })
-            v.space()
-            v.text("drag_hint", "Drag to move", hint_st)
-        }
-        v.row("header", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
-            ui.kit.segments(mut v, "nav", ["Clips", "Settings"], s.page, 190.0, .Dark, |ix| Msg.Page(ix))
-            v.space()
-            ghost_button(mut v, "refresh", "Refresh", Msg.Reload, false)
-            primary_button(mut v, "save_clip", "Save clip", Msg.SaveClip, false)
-        }
-        if !s.error.is_empty() {
-            v.text("error_banner", "Error: ${s.error}", error_st)
-        } else if !s.message.is_empty() {
-            v.text("message_banner", s.message.clone(), ok_st)
-        }
-        if !s.status.last_clip_error.is_empty() {
-            v.text("clip_error", "Last clip error: ${s.status.last_clip_error}", error_st)
-        }
-        if s.page == 1 {
-            draw_settings_page(s, mut v, t)
-        } else {
-            draw_gallery(s, mut v, t)
+            v.row("header", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                ui.kit.segments(mut v, "nav", ["Clips", "Settings"], s.page, 190.0, .Dark, |ix| Msg.Page(ix))
+                v.space()
+                ghost_button(mut v, "refresh", "Refresh", Msg.Reload, false)
+                primary_button(mut v, "save_clip", "Save clip", Msg.SaveClip, false)
+            }
+            if !s.error.is_empty() {
+                v.text("error_banner", "Error: ${s.error}", error_st)
+            } else if !s.message.is_empty() {
+                v.text("message_banner", s.message.clone(), ok_st)
+            }
+            if !s.status.last_clip_error.is_empty() {
+                v.text("clip_error", "Last clip error: ${s.status.last_clip_error}", error_st)
+            }
+            if s.page == 1 {
+                draw_settings_page(s, mut v, t)
+            } else {
+                draw_gallery(s, mut v, t)
+            }
         }
         match modal_clip(s) {
             .Some(clip) => draw_modal(s, mut v, clip, t)
