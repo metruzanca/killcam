@@ -164,7 +164,17 @@ static void apply_audio_mix(void) {
     if (n_audio > KILLCAM_MAX_AUDIO_STREAMS) n_audio = KILLCAM_MAX_AUDIO_STREAMS;
     int has_sources = g_mix_idx >= 0 && n_audio > 1
         && (g_mic_idx >= 0 || g_game_idx >= 0 || g_discord_idx >= 0);
-    double scale = has_sources ? 1.0 / (double)(n_audio - 1) : 1.0;
+    int active_sources = 0;
+    if (has_sources) {
+        for (int i = 0; i < n_audio; i++) {
+            if (i == g_mix_idx) continue;
+            if (i == g_mic_idx && g_mute_mic) continue;
+            if (i == g_game_idx && g_mute_game) continue;
+            if (i == g_discord_idx && g_mute_discord) continue;
+            active_sources++;
+        }
+    }
+    double scale = (has_sources && active_sources > 0) ? 1.0 / (double)active_sources : 1.0;
     int mix_stream = g_mix_idx >= 0 ? g_mix_idx : 0;
     for (int i = 0; i < n_audio; i++) {
         GstPad *pad = g_mixer_bin->mixer_pads[i];

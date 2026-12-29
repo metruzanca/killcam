@@ -362,6 +362,42 @@ fn apply_audio_mutes(s: AppState, clip: killcam.core.ClipView) needs { killcam.p
     )
 }
 
+fn clip_has_muted(clip: killcam.core.ClipView, name: str) -> bool {
+    for track in clip.muted_tracks {
+        if track == name {
+            return true
+        }
+    }
+    false
+}
+
+fn muted_tracks_of(s: AppState) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.mute_mic { out.push("Mic".clone()) }
+    if s.mute_game { out.push("Game".clone()) }
+    if s.mute_discord { out.push("Discord".clone()) }
+    out
+}
+
+fn save_muted_tracks(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    if s.modal_id.is_empty() { return }
+    let req = killcam.rpc.RpcRequest {
+        method: "set_muted_tracks".clone()
+        id_arg: s.modal_id.clone()
+        muted_tracks: muted_tracks_of(s)
+    }
+    match killcam.rpc.call(req) {
+        .Ok(resp) => {
+            if resp.ok {
+                refresh_clips(mut s)
+            } else {
+                set_error(mut s, resp.error)
+            }
+        }
+        .Err(err) => set_error(mut s, err)
+    }
+}
+
 fn open_modal(mut s: AppState, id: str) {
     match clip_by_id(s, id.clone()) {
         .Some(clip) => {
@@ -376,9 +412,9 @@ fn open_modal(mut s: AppState, id: str) {
             s.share_select_open = false
             s.modal_confirm_delete = false
             s.video_error = ""
-            s.mute_mic = false
-            s.mute_game = false
-            s.mute_discord = false
+            s.mute_mic = clip_has_muted(clip.clone(), "Mic")
+            s.mute_game = clip_has_muted(clip.clone(), "Game")
+            s.mute_discord = clip_has_muted(clip.clone(), "Discord")
         }
         .None => ()
     }
@@ -686,21 +722,30 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .ToggleMuteMic => {
             s.mute_mic = !s.mute_mic
             match modal_clip(s) {
-                .Some(clip) => apply_audio_mutes(s, clip)
+                .Some(clip) => {
+                    apply_audio_mutes(s, clip)
+                    save_muted_tracks(mut s)
+                }
                 .None => ()
             }
         }
         .ToggleMuteGame => {
             s.mute_game = !s.mute_game
             match modal_clip(s) {
-                .Some(clip) => apply_audio_mutes(s, clip)
+                .Some(clip) => {
+                    apply_audio_mutes(s, clip)
+                    save_muted_tracks(mut s)
+                }
                 .None => ()
             }
         }
         .ToggleMuteDiscord => {
             s.mute_discord = !s.mute_discord
             match modal_clip(s) {
-                .Some(clip) => apply_audio_mutes(s, clip)
+                .Some(clip) => {
+                    apply_audio_mutes(s, clip)
+                    save_muted_tracks(mut s)
+                }
                 .None => ()
             }
         }

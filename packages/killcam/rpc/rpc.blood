@@ -56,6 +56,7 @@ pub struct RpcRequest {
     pub preset: str = ""
     pub file: str = ""
     pub settings: str = ""
+    pub muted_tracks: Vec<str> = []
     pub ui_alive: bool = false
 }
 

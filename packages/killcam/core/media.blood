@@ -415,8 +415,77 @@ pub fn valid_share_preset(preset: str) -> bool {
     false
 }
 
-pub fn build_share_args(src: str, tmp: str, spec: SharePreset, nvenc: bool) -> Vec<str> {
-    let args = vec_from(["-hide_banner", "-loglevel", "error", "-i", src.clone(), "-map", "0:v:0?", "-map", "0:a:0?"])
+pub struct ShareAudioPlan {
+    pub remix: bool = false
+    pub has_audio: bool = true
+    pub input_index: i64 = 0
+    pub filter: str = ""
+}
+
+pub fn build_source_mix_filter(indices: Vec<i64>) -> str {
+    let count = indices.len().to_i64()
+    let filter = ""
+    let k: i64 = 0
+    for idx in indices {
+        filter.push("[0:a:${idx}]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[a${k}];")
+        k += 1
+    }
+    k = 0
+    while k < count {
+        filter.push("[a${k}]")
+        k += 1
+    }
+    filter.push("amix=inputs=${count}:normalize=1:dropout_transition=0[mix]")
+    filter
+}
+
+pub fn share_audio_plan(info: MediaInfo, muted: [str]) -> ShareAudioPlan {
+    let any_muted = false
+    let unmuted: Vec<i64> = []
+    let i: u64 = 0
+    while i < info.tracks.len() {
+        let name = info.tracks[i].clone()
+        if name != "Mix" {
+            let is_muted = false
+            for m in muted {
+                if m.trim() == name {
+                    is_muted = true
+                    break
+                }
+            }
+            if is_muted {
+                any_muted = true
+            } else {
+                unmuted.push(i.to_i64())
+            }
+        }
+        i += 1
+    }
+    if !any_muted {
+        return ShareAudioPlan { remix: false, has_audio: true, input_index: 0, filter: "" }
+    }
+    if unmuted.len() == 0u64 {
+        return ShareAudioPlan { remix: false, has_audio: false, input_index: 0, filter: "" }
+    }
+    if unmuted.len() == 1u64 {
+        return ShareAudioPlan { remix: false, has_audio: true, input_index: unmuted[0], filter: "" }
+    }
+    ShareAudioPlan { remix: true, has_audio: true, input_index: 0, filter: build_source_mix_filter(unmuted) }
+}
+
+pub fn build_share_args(src: str, tmp: str, spec: SharePreset, nvenc: bool, plan: ShareAudioPlan) -> Vec<str> {
+    let args = vec_from(["-hide_banner", "-loglevel", "error", "-i", src.clone(), "-map", "0:v:0?"])
+    if plan.remix {
+        args.push("-filter_complex")
+        args.push(plan.filter.clone())
+        args.push("-map")
+        args.push("[mix]")
+    } else if plan.has_audio {
+        args.push("-map")
+        args.push("0:a:${plan.input_index}?")
+    } else {
+        args.push("-an")
+    }
     let bitrate = "${spec.bitrate}"
     let bufsize = "${spec.bitrate * 2}"
     args.push("-vf")
@@ -426,12 +495,42 @@ pub fn build_share_args(src: str, tmp: str, spec: SharePreset, nvenc: bool) -> V
     } else {
         for a in move vec_from(["-c:v", "libx264", "-preset", "veryfast", "-b:v", bitrate.clone(), "-maxrate", bitrate, "-bufsize", bufsize]) { args.push(a) }
     }
-    for a in move vec_from(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", "-y"]) { args.push(a) }
+    if plan.has_audio {
+        for a in move vec_from(["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", "-y"]) { args.push(a) }
+    } else {
+        for a in move vec_from(["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y"]) { args.push(a) }
+    }
     args.push(tmp.clone())
     args
 }
 
-pub fn encode_share(src: str, dst: str, preset: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+pub fn build_share_original_args(src: str, tmp: str, plan: ShareAudioPlan) -> Vec<str> {
+    if !plan.remix && plan.has_audio && plan.input_index == 0 {
+        return vec_from(["-hide_banner", "-loglevel", "error", "-i", src.clone(), "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", "-y", tmp.clone()])
+    }
+    let args = vec_from(["-hide_banner", "-loglevel", "error", "-i", src.clone(), "-map", "0:v:0?"])
+    if plan.remix {
+        args.push("-filter_complex")
+        args.push(plan.filter.clone())
+        args.push("-map")
+        args.push("[mix]")
+    } else if plan.has_audio {
+        args.push("-map")
+        args.push("0:a:${plan.input_index}?")
+    } else {
+        args.push("-an")
+    }
+    args.push("-c:v")
+    args.push("copy")
+    if plan.has_audio {
+        for a in move vec_from(["-c:a", "aac", "-b:a", "128k", "-ac", "2"]) { args.push(a) }
+    }
+    for a in move vec_from(["-movflags", "+faststart", "-y"]) { args.push(a) }
+    args.push(tmp.clone())
+    args
+}
+
+pub fn encode_share(src: str, dst: str, preset: str, muted_tracks: [str]) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let spec = SharePreset { id: "", label: "", max_w: 0, bitrate: 0 }
     let found = false
     for p in share_presets() {
@@ -448,22 +547,64 @@ pub fn encode_share(src: str, dst: str, preset: str) -> Result<(), str> needs { 
         let parent_owned = parent.clone()
         let _ = try { std.sys.Fs.make_dir_all(parent_owned)?; true } catch { _ => false }
     }
+    let info = probe_media(src.clone())?
+    let plan = share_audio_plan(info, muted_tracks)
     let tmp = "${dst}.share.mp4"
     if preset == "original" {
-        let args = vec_from(["-hide_banner", "-loglevel", "error", "-i", src.clone(), "-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", "-y", tmp.clone()])
+        let args = build_share_original_args(src.clone(), tmp.clone(), plan)
         if run_ffmpeg(args) is .Err(err) {
             let _ = try { std.sys.Fs.remove(tmp)?; true } catch { _ => false }
             return .Err(err)
         }
         return rename_file(tmp, dst)
     }
-    let primary = build_share_args(src, tmp, spec.clone(), true)
-    let fallback = build_share_args(src, tmp, spec, false)
+    let primary = build_share_args(src.clone(), tmp.clone(), spec.clone(), true, plan.clone())
+    let fallback = build_share_args(src, tmp, spec, false, plan)
     if run_ffmpeg_fallback(primary, fallback) is .Err(err) {
         remove_quiet(tmp)
         return .Err(err)
     }
     rename_file(tmp, dst)
+}
+
+test "plans share audio with muted sources" {
+    let info = MediaInfo { tracks: ["Mix", "Mic", "Game", "Discord"] }
+    let none = share_audio_plan(info.clone(), [])
+    assert !none.remix && none.has_audio && none.input_index == 0
+    let mic_off = share_audio_plan(info.clone(), ["Mic"])
+    assert mic_off.remix && mic_off.has_audio
+    assert mic_off.filter.contains("[0:a:2]")
+    assert mic_off.filter.contains("[0:a:3]")
+    assert !mic_off.filter.contains("[0:a:1]")
+    assert mic_off.filter.contains("amix=inputs=2")
+    let one = share_audio_plan(info.clone(), ["Game", "Discord"])
+    assert !one.remix && one.has_audio && one.input_index == 1
+    let all = share_audio_plan(info, ["Mic", "Game", "Discord"])
+    assert !all.remix && !all.has_audio
+    let muted_game = share_audio_plan(MediaInfo { tracks: ["Mix", "Mic", "Game"] }, ["Game"])
+    assert !muted_game.remix && muted_game.has_audio && muted_game.input_index == 1
+}
+
+test "builds share args for muted audio" {
+    let spec = SharePreset { id: "small", label: "", max_w: 1280, bitrate: 4_000_000 }
+    let plan = share_audio_plan(MediaInfo { tracks: ["Mix", "Mic", "Game", "Discord"] }, ["Mic"])
+    let args = build_share_args("/tmp/src.mp4", "/tmp/out.mp4", spec, false, plan)
+    let joined = std.text.join(args, " ")
+    assert joined.contains("-filter_complex")
+    assert joined.contains("[0:a:2]")
+    assert joined.contains("[0:a:3]")
+    assert !joined.contains("[0:a:1]")
+    assert joined.contains("-map [mix]")
+    assert joined.contains("-c:a aac")
+    let silent = build_share_args("/tmp/src.mp4", "/tmp/out.mp4", SharePreset { id: "small", label: "", max_w: 1280, bitrate: 4_000_000 }, false, share_audio_plan(MediaInfo { tracks: ["Mix", "Mic"] }, ["Mic"]))
+    let silent_joined = std.text.join(silent, " ")
+    assert silent_joined.contains("-an")
+    assert !silent_joined.contains("-c:a")
+    let original = build_share_original_args("/tmp/src.mp4", "/tmp/out.mp4", plan)
+    let original_joined = std.text.join(original, " ")
+    assert original_joined.contains("-c:v copy")
+    assert original_joined.contains("-c:a aac")
+    assert original_joined.contains("[mix]")
 }
 
 pub fn generate_thumbnail(src: str, dst: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
@@ -522,6 +663,64 @@ test "validates share presets" {
     assert valid_share_preset("small")
     assert valid_share_preset("original")
     assert !valid_share_preset("huge")
+}
+
+test "share encoding respects muted sources" {
+    provide { std.sys.Host } {
+        if std.sys.which("ffmpeg", .AllowScripts) is .None || std.sys.which("ffprobe", .AllowScripts) is .None {
+            return
+        }
+        let tmp = std.r#test.TempDir.with_prefix("killcam-share-mute")?
+        let dir = std.r#test.TempDir.path(tmp)
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let src = std.path.join(dir.clone(), "src.mp4")
+        let make = vec_from([
+            "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc=size=160x90:rate=15",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000",
+            "-f", "lavfi", "-i", "sine=frequency=1320:sample_rate=48000",
+            "-f", "lavfi", "-i", "sine=frequency=1760:sample_rate=48000",
+            "-t", "1", "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a", "-map", "4:a",
+            "-metadata:s:a:0", "title=Mix", "-metadata:s:a:1", "title=Mic",
+            "-metadata:s:a:2", "title=Game", "-metadata:s:a:3", "title=Discord",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "-y", src.clone()
+        ])
+        match run_ffmpeg(make) {
+            .Ok => ()
+            .Err(e) => { dbg(e); assert false }
+        }
+        let out = std.path.join(dir.clone(), "out.mp4")
+        match encode_share(src.clone(), out.clone(), "small", ["Mic"]) {
+            .Ok => ()
+            .Err(e) => { dbg(e); assert false }
+        }
+        let info = match probe_media(out) {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; MediaInfo {} }
+        }
+        assert info.audio_streams == 1
+        let silent = std.path.join(dir.clone(), "silent.mp4")
+        match encode_share(src.clone(), silent.clone(), "original", ["Mic", "Game", "Discord"]) {
+            .Ok => ()
+            .Err(e) => { dbg(e); assert false }
+        }
+        let silent_info = match probe_media(silent) {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; MediaInfo {} }
+        }
+        assert silent_info.audio_streams == 0
+        let copied = std.path.join(dir.clone(), "copied.mp4")
+        match encode_share(src, copied.clone(), "original", []) {
+            .Ok => ()
+            .Err(e) => { dbg(e); assert false }
+        }
+        let copied_info = match probe_media(copied) {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; MediaInfo {} }
+        }
+        assert copied_info.audio_streams == 1
+    }
 }
 
 test "parses ffprobe output" {

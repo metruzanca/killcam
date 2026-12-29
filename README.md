@@ -14,7 +14,8 @@ Ported and tested in Blood:
 - Native `pkg/ui` window (`killcam`) with a thumbnail clip grid, in-app clip modal, metadata and tag editing, always-visible draggable trim handles, versions and restore, share/upload status, delete confirmations, grouped settings cards, live 500 ms polling, and a draggable topbar that moves the window under X11 and Wayland.
 - Native UI and daemon build in the Nix shell with a vendored `pkg/ui` snapshot and `wgpu-native`.
 - `share-proxy`: Blood HTTP service with SigV4 presigned GET/HEAD, Range forwarding, key validation, and prefix restriction. Responses are buffered up to `PROXY_MAX_BYTES` (default 512 MiB).
-- Embedded GStreamer video playback in the clip modal with Play/Pause, draggable seek and trim timeline, position display, and automatic reload when the active clip version changes.
+- Embedded GStreamer video playback in the clip modal with Play/Pause, replay from the start after reaching the end, draggable seek and trim timeline, position display, and automatic reload when the active clip version changes.
+- Per-source audio mutes are saved on the clip sidecar, reflected in the preview, and applied when encoding uploads. Change the mutes locally, then delete and re-upload to regenerate the shared copy.
 - Bare StatusNotifierItem tray icon with Open Killcam, Save clip now, Quit, live tooltip status, and a red icon while clips are saving. The tray owns app lifetime: closing the window keeps recording, reopening from the tray shows it again, and Quit closes both daemon and window.
 
 Known simplifications: trim and share media jobs run synchronously in the daemon, and `share-proxy` buffers upstream responses instead of streaming them.
@@ -40,6 +41,7 @@ bin/killcamctl save
 bin/killcamctl list
 bin/killcamctl trim <id> 0.5 8.0
 bin/killcamctl update <id> "Title" "Game" "tag1, tag2"
+bin/killcamctl mute <id> "Mic, Discord"
 bin/killcamctl restore <id> Outtakes_..._v2.mp4
 bin/killcamctl share <id> good
 bin/killcamctl delete <id>

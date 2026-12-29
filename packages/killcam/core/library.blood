@@ -39,6 +39,7 @@ pub struct ClipMeta {
     pub width: i64 = 0
     pub height: i64 = 0
     pub tracks: Vec<str> = []
+    pub muted_tracks: Vec<str> = []
     pub versions: Vec<VersionInfo> = []
     pub shares: Map<str, ShareRecord> = Map.new<str, ShareRecord>()
 }
@@ -56,6 +57,7 @@ pub struct ClipView {
     pub width: i64 = 0
     pub height: i64 = 0
     pub tracks: Vec<str> = []
+    pub muted_tracks: Vec<str> = []
     pub versions: Vec<VersionInfo> = []
     pub shares: Map<str, ShareRecord> = Map.new<str, ShareRecord>()
     pub active_path: str = ""
@@ -75,6 +77,7 @@ pub fn clip_view_of(move meta: ClipMeta, active_path: str) -> ClipView {
         width: meta.width
         height: meta.height
         tracks: meta.tracks
+        muted_tracks: meta.muted_tracks
         versions: meta.versions
         shares: meta.shares
         active_path: active_path.clone()
@@ -97,10 +100,36 @@ pub fn normalize_tags(tags: [str]) -> Vec<str> {
     out
 }
 
+pub fn normalize_muted_tracks(names: [str], tracks: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new<str>()
+    for raw in names {
+        let name = raw.trim().clone()
+        if name.is_empty() || name == "Mix" {
+            continue
+        }
+        let available = false
+        for track in tracks {
+            if track == name {
+                available = true
+                break
+            }
+        }
+        if !available {
+            continue
+        }
+        if seen.insert(name.clone()) {
+            out.push(name)
+        }
+    }
+    out
+}
+
 pub fn normalize_meta(move meta: ClipMeta) -> ClipMeta {
     meta.title = meta.title.trim().clone()
     meta.game = meta.game.trim().clone()
     meta.tags = normalize_tags(meta.tags)
+    meta.muted_tracks = normalize_muted_tracks(meta.muted_tracks, meta.tracks)
     meta
 }
 
@@ -369,6 +398,7 @@ pub fn add_version(clips_dir: str, move meta: ClipMeta, file: str, kind: str, no
     meta.width = info.width
     meta.height = info.height
     meta.tracks = info.tracks.clone()
+    meta.muted_tracks = normalize_muted_tracks(meta.muted_tracks, meta.tracks)
     match write_meta(clips_dir, meta.clone()) {
         .Ok => .Ok(meta)
         .Err(e) => .Err(e)
@@ -392,6 +422,7 @@ pub fn restore_version(clips_dir: str, move meta: ClipMeta, file: str) -> Result
     meta.width = version.width
     meta.height = version.height
     meta.tracks = version.tracks
+    meta.muted_tracks = normalize_muted_tracks(meta.muted_tracks, meta.tracks)
     match write_meta(clips_dir, meta.clone()) {
         .Ok => .Ok(meta)
         .Err(e) => .Err(e)
@@ -464,6 +495,12 @@ test "normalizes tags and slugs" {
     assert slugify("!!!") == ""
 }
 
+test "normalizes muted tracks to available sources" {
+    let tracks = ["Mix", "Mic", "Game", "Discord"]
+    assert normalize_muted_tracks([" Mic ", "Mix", "Discord", "Mic", "Missing"], tracks) == ["Mic", "Discord"]
+    assert normalize_muted_tracks(["Missing"], tracks) == []
+}
+
 test "sidecars round trip and list newest first" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("killcam-lib")?
@@ -503,6 +540,35 @@ test "sidecars round trip and list newest first" {
             .Err(e) => { dbg(e); assert false }
         }
         assert !(std.sys.Fs.exists(std.path.join(dir, "Outtakes_test.mp4")) ?? true)
+    }
+}
+
+test "loads old sidecars without muted tracks" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("killcam-old-meta")?
+        let dir = std.r#test.TempDir.path(tmp)
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let raw = r#"{
+  "schema_version": 1,
+  "id": "Old",
+  "created_at": "2026-12-25T15:59:08Z",
+  "active_file": "Old.mp4",
+  "title": "Old",
+  "game": "",
+  "tags": [],
+  "duration": 1.0,
+  "width": 320,
+  "height": 180,
+  "tracks": ["Mix", "Mic"],
+  "versions": [],
+  "shares": {}
+}"#
+        std.sys.write_text(std.path.join(dir.clone(), "Old.json"), raw)?
+        let meta = match read_meta(std.path.join(dir, "Old.json")) {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; ClipMeta {} }
+        }
+        assert meta.id == "Old" && meta.muted_tracks.len() == 0u64
     }
 }
 

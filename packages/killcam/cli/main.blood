@@ -1,7 +1,7 @@
 namespace killcam.cli
 
 pub fn usage() -> str {
-    "killcamctl - control the Killcam daemon\n\nUsage:\n  killcamctl status\n  killcamctl list\n  killcamctl save\n  killcamctl update <id> <title> <game> <tags-csv>\n  killcamctl trim <id> <start-seconds> <end-seconds>\n  killcamctl restore <id> <version-file>\n  killcamctl delete <id>\n  killcamctl reveal <id>\n  killcamctl share <id> <good|small|original>\n  killcamctl settings\n  killcamctl set-settings <settings.json>\n  killcamctl quit\n  killcamctl socket-path\n"
+    "killcamctl - control the Killcam daemon\n\nUsage:\n  killcamctl status\n  killcamctl list\n  killcamctl save\n  killcamctl update <id> <title> <game> <tags-csv>\n  killcamctl mute <id> <sources-csv>\n  killcamctl trim <id> <start-seconds> <end-seconds>\n  killcamctl restore <id> <version-file>\n  killcamctl delete <id>\n  killcamctl reveal <id>\n  killcamctl share <id> <good|small|original>\n  killcamctl settings\n  killcamctl set-settings <settings.json>\n  killcamctl quit\n  killcamctl socket-path\n"
 }
 
 fn print_out(text: str) needs { std.sys.Stdio } {
@@ -69,6 +69,25 @@ fn run_cli() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Unix,
                 title: args[2].clone()
                 game: args[3].clone()
                 tags_csv: args[4].clone()
+            }
+            call_and_print(req)
+        }
+        "mute" => {
+            if args.len() < 3 {
+                print_line("usage: killcamctl mute <id> <sources-csv>")
+                return 2
+            }
+            let muted: Vec<str> = []
+            for part in args[2].split(",") {
+                let name = part.trim()
+                if !name.is_empty() {
+                    muted.push(name.clone())
+                }
+            }
+            let req = killcam.rpc.RpcRequest {
+                method: "set_muted_tracks".clone()
+                id_arg: args[1].clone()
+                muted_tracks: muted
             }
             call_and_print(req)
         }

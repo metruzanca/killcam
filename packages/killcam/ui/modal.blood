@@ -181,6 +181,8 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
                             labeled_field(mut v, FIELD_TAGS, "f_tags", "Tags (comma separated)", s.tags, .Fill, label_st, t)
                         }
                         small_primary_button_fill(mut v, "apply", "Apply", Msg.UpdateClip, !details_dirty(s, clip.clone()))
+                        ui.kit.divider_h(mut v, "d_share", .Dark)
+                        draw_modal_share(s, mut v, clip.clone(), t, section_st, label_st, muted_st)
                         ui.kit.divider_h(mut v, "d_audio", .Dark)
                         v.text("audio_h", "Mute audio", section_st)
                         v.row("audio_mutes", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center }, |mut v| {
@@ -188,8 +190,6 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
                             ui.kit.checkbox(mut v, "mute_game", "Game", if s.mute_game { .Checked } else { .Unchecked }, Msg.ToggleMuteGame, .Dark)
                             ui.kit.checkbox(mut v, "mute_discord", "Discord", if s.mute_discord { .Checked } else { .Unchecked }, Msg.ToggleMuteDiscord, .Dark)
                         })
-                        ui.kit.divider_h(mut v, "d_share", .Dark)
-                        draw_modal_share(s, mut v, clip.clone(), t, section_st, label_st, muted_st)
                         ui.kit.divider_h(mut v, "d_versions", .Dark)
                         draw_modal_versions(clip, mut v, section_st, muted_st)
                         v.space()
