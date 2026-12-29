@@ -5,6 +5,7 @@ pub extern service Tray {
     fn poll() -> i32 = "killcam_tray_poll"
     fn set_tooltip(text: [u8]) = "killcam_tray_set_tooltip"
     fn set_saving(saving: i32) = "killcam_tray_set_saving"
+    fn take_activation_token(mut out: [u8]) -> u64 = "killcam_tray_take_activation_token"
     fn stop() = "killcam_tray_stop"
 }
 
@@ -23,6 +24,15 @@ pub fn tray_set_tooltip(text: str) needs { Tray } {
 
 pub fn tray_set_saving(saving: bool) needs { Tray } {
     Tray.set_saving(if saving { 1 } else { 0 })
+}
+
+pub fn tray_take_activation_token() -> str needs { Tray } {
+    let out: Vec<u8> = Vec.filled(512u64, 0u8)
+    let n = Tray.take_activation_token(mut out)
+    if n == 0u64 || n > 511u64 {
+        return ""
+    }
+    std.text.from_utf8_lossy(out[0..n])
 }
 
 pub fn tray_stop() needs { Tray } {

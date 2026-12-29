@@ -1212,6 +1212,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
     s->net_full = intern(s->xcb, "_NET_WM_STATE_FULLSCREEN");
     s->net_above = intern(s->xcb, "_NET_WM_STATE_ABOVE");
     s->net_workarea = intern(s->xcb, "_NET_WORKAREA");
+    s->net_active_window = intern(s->xcb, "_NET_ACTIVE_WINDOW");
     X11ClipState *cs = x11_clip_acquire(s);
     if (cs) {
         cs->atom_clipboard = intern(s->xcb, "CLIPBOARD");
@@ -1720,6 +1721,27 @@ UI_LINUX_INTERNAL uint64_t x11_begin_move(LinuxShell *s) {
     xcb_send_event(s->xcb, 0, s->xroot,
                    XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
                    (const char *)&cm);
+    xcb_flush(s->xcb);
+    return xcb_connection_has_error(s->xcb) ? 0uLL : 1uLL;
+}
+
+UI_LINUX_INTERNAL uint64_t x11_activate_window(LinuxShell *s) {
+    if (!s || s->kind != UI_SURFACE_XCB || !s->xcb || !s->xwin || !ui_shell_core_is_visible(&s->core)) return 0uLL;
+    uint32_t stack = XCB_STACK_MODE_ABOVE;
+    xcb_configure_window(s->xcb, s->xwin, XCB_CONFIG_WINDOW_STACK_MODE, &stack);
+    if (s->net_active_window != XCB_ATOM_NONE) {
+        xcb_client_message_event_t cm;
+        memset(&cm, 0, sizeof(cm));
+        cm.response_type = XCB_CLIENT_MESSAGE;
+        cm.format = 32;
+        cm.window = s->xwin;
+        cm.type = s->net_active_window;
+        cm.data.data32[0] = 0u;
+        cm.data.data32[1] = 2u;
+        xcb_send_event(s->xcb, 0, s->xroot,
+                       XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                       (const char *)&cm);
+    }
     xcb_flush(s->xcb);
     return xcb_connection_has_error(s->xcb) ? 0uLL : 1uLL;
 }

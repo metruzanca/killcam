@@ -172,6 +172,16 @@ fn step_ui(mut s: AppState, mut sh: ui.Window) needs { ui.WindowHost, std.sys.En
         s.move_pending = false
         let _ = sh.begin_move()
     }
+    if s.present_pending {
+        s.present_pending = false
+        let token = s.present_token.clone()
+        s.present_token = ""
+        if token.is_empty() {
+            let _ = sh.activate()
+        } else {
+            let _ = sh.activate_with_token(token)
+        }
+    }
     step_thumbnails(mut s, mut sh)
     if s.clipboard_pending is .Some(text) {
         let text = text.clone()
@@ -264,6 +274,9 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net,
         .None => return 0u8
     }
     defer std.sys.Fs.Lock.release(move lock)
+    defer {
+        let _ = killcam.rpc.call(killcam.rpc.request("ui_closed"))
+    }
     let s = AppState {}
     if killcam.rpc.call(killcam.rpc.request("status")) is .Err(_) {
         killcam.platform.launch_daemon()

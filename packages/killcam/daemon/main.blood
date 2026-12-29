@@ -23,8 +23,15 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
         }
         let tray_action = killcam.platform.tray_poll()
         if tray_action == 1 {
+            let tray_token = killcam.platform.tray_take_activation_token()
             reap_ui(mut d)
-            if d.ui_child is .None {
+            let now_ns = std.perf.now_ns()
+            let ui_active = d.ui_child is .Some
+                || (d.ui_seen_ns != 0u64 && now_ns >= d.ui_seen_ns && now_ns - d.ui_seen_ns < 5_000_000_000u64)
+            if ui_active {
+                d.present_seq += 1u64
+                d.activation_token = tray_token
+            } else {
                 match killcam.platform.launch_ui() {
                     .Ok(child) => {
                         let old = move d.ui_child
@@ -38,8 +45,10 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
                 }
             }
         } else if tray_action == 2 {
+            let _ = killcam.platform.tray_take_activation_token()
             let _ = trigger_save(mut d)
         } else if tray_action == 4 {
+            let _ = killcam.platform.tray_take_activation_token()
             d.quit = true
         }
         let saving = d.active_saves.len() > 0u64

@@ -11,6 +11,7 @@
 #include "third_party/xdg-shell-client-protocol.h"
 #include "third_party/xdg-decoration-unstable-v1-client-protocol.h"
 #include "third_party/cursor-shape-v1-client-protocol.h"
+#include "third_party/xdg-activation-v1-client-protocol.h"
 #if UI_LINUX_HAS_TEXT_INPUT
 #include "third_party/text-input-unstable-v3-client-protocol.h"
 #endif
@@ -148,6 +149,7 @@ typedef struct LinuxShell {
     struct wp_cursor_shape_device_v1 *cur_dev;
     uint32_t              cur_kind;
     uint32_t              ptr_serial;
+    uint32_t              activation_serial;
     bool                  ptr_inside;
     uint8_t               ptr_buttons; // bit 0 left, bit 1 right, bit 2 middle
     struct wl_output     *wl_out[MAX_OUTPUTS];
@@ -205,7 +207,7 @@ typedef struct LinuxShell {
     xcb_window_t      xroot;
     bool              x11_positioned;
     uint16_t          xscr_w, xscr_h;
-    xcb_atom_t        wm_protocols, wm_delete, net_state, net_full, net_above, net_workarea;
+    xcb_atom_t        wm_protocols, wm_delete, net_state, net_full, net_above, net_workarea, net_active_window;
     uint32_t          x11_last_rel_time;
     uint8_t           x11_last_rel_detail;
     bool              x11_has_rel;
@@ -328,6 +330,8 @@ UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s);
 UI_LINUX_INTERNAL void     wayland_set_title(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind);
 UI_LINUX_INTERNAL uint64_t wayland_begin_move(LinuxShell *s);
+UI_LINUX_INTERNAL uint64_t wayland_activate_window(LinuxShell *s);
+UI_LINUX_INTERNAL uint64_t wayland_activate_window_with_token(LinuxShell *s, const char *token);
 UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMetrics *out);
 #if UI_LINUX_HAS_TEXT_INPUT
 UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor next);
@@ -338,6 +342,7 @@ UI_LINUX_INTERNAL void     configure_x11_window_size(LinuxShell *s);
 UI_LINUX_INTERNAL bool     x11_panel_origin(LinuxShell *s, float *xy);
 UI_LINUX_INTERNAL bool     x11_set_panel_origin(LinuxShell *s, float x, float y);
 UI_LINUX_INTERNAL uint64_t x11_begin_move(LinuxShell *s);
+UI_LINUX_INTERNAL uint64_t x11_activate_window(LinuxShell *s);
 UI_LINUX_INTERNAL void     sync_x11_min_size(LinuxShell *s);
 UI_LINUX_INTERNAL bool     open_x11(LinuxShell *s);
 UI_LINUX_INTERNAL void     teardown_x11(LinuxShell *s);

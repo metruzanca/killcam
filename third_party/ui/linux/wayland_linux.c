@@ -35,6 +35,8 @@ typedef struct {
     LinuxShell *shell;
     struct zwlr_layer_shell_v1 *manager;
     struct zwlr_layer_surface_v1 *surface;
+    struct xdg_activation_v1 *activation;
+    struct xdg_activation_token_v1 *activation_token;
     LayerRequest request;
     uint32_t requested_w, requested_h;
     bool closed;
@@ -572,6 +574,7 @@ static void kbd_enter(void *d, struct wl_keyboard *k, uint32_t ser, struct wl_su
     LinuxShell *s = d;
     if (s->no_key) return;
     wl_clip_set_serial(s, ser);
+    s->activation_serial = ser;
     set_focus(s, true);
 }
 // The pointer may stay over the surface after the keyboard stops reporting modifiers.
@@ -593,6 +596,7 @@ static void kbd_key(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t t, ui
     uint32_t kc = key + 8u;
     if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
         wl_clip_set_serial(s, ser);
+        s->activation_serial = ser;
         key_down(s, kc);
         if (s->xkb_map && s->rep_rate > 0 && xkb_keymap_key_repeats(s->xkb_map, kc)) {
             s->rep_active = true;
@@ -660,11 +664,58 @@ UI_LINUX_INTERNAL uint64_t wayland_begin_move(LinuxShell *s) {
     return 1uLL;
 }
 
+static void activation_token_done(void *d, struct xdg_activation_token_v1 *token, const char *token_str) {
+    LinuxShell *s = d;
+    WaylandRegistry *reg = wayland_registry(s);
+    if (!reg || reg->activation_token != token) return;
+    reg->activation_token = NULL;
+    if (token_str && token_str[0] != '\0' && reg->activation && s->wl_surf && !s->dead) {
+        xdg_activation_v1_activate(reg->activation, token_str, s->wl_surf);
+        if (s->wl_dpy && wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) shell_die(s);
+    }
+    xdg_activation_token_v1_destroy(token);
+}
+static const struct xdg_activation_token_v1_listener activation_token_l = { .done = activation_token_done };
+
+UI_LINUX_INTERNAL uint64_t wayland_activate_window(LinuxShell *s) {
+    if (!s || s->kind != UI_SURFACE_WAYLAND || !s->wl_dpy || !s->wl_surf || !ui_shell_core_is_visible(&s->core)) return 0uLL;
+    WaylandRegistry *reg = wayland_registry(s);
+    if (!reg || !reg->activation) return 0uLL;
+    if (reg->activation_token) {
+        xdg_activation_token_v1_destroy(reg->activation_token);
+        reg->activation_token = NULL;
+    }
+    struct xdg_activation_token_v1 *token = xdg_activation_v1_get_activation_token(reg->activation);
+    if (!token) return 0uLL;
+    if (xdg_activation_token_v1_add_listener(token, &activation_token_l, s) < 0) {
+        xdg_activation_token_v1_destroy(token);
+        return 0uLL;
+    }
+    reg->activation_token = token;
+    if (reg->app_id[0] != '\0') xdg_activation_token_v1_set_app_id(token, reg->app_id);
+    xdg_activation_token_v1_set_surface(token, s->wl_surf);
+    if (s->activation_serial != 0u && s->wl_seat) xdg_activation_token_v1_set_serial(token, s->activation_serial, s->wl_seat);
+    xdg_activation_token_v1_commit(token);
+    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return 0uLL; }
+    return 1uLL;
+}
+
+UI_LINUX_INTERNAL uint64_t wayland_activate_window_with_token(LinuxShell *s, const char *token) {
+    if (!s || s->kind != UI_SURFACE_WAYLAND || !s->wl_dpy || !s->wl_surf || !token || token[0] == '\0'
+        || !ui_shell_core_is_visible(&s->core)) return 0uLL;
+    WaylandRegistry *reg = wayland_registry(s);
+    if (!reg || !reg->activation) return 0uLL;
+    xdg_activation_v1_activate(reg->activation, token, s->wl_surf);
+    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return 0uLL; }
+    return 1uLL;
+}
+
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {
     (void)p;
     LinuxShell *s = d;
     if (!sf || sf != s->wl_surf || !ui_shell_core_is_visible(&s->core)) return;
     s->ptr_serial = ser;
+    s->activation_serial = ser;
     s->ptr_inside = true;
     (void)apply_cursor(s, s->cur_kind);
     double us = (double)ui_scale_of(s);
@@ -709,6 +760,7 @@ static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, 
     LinuxShell *s = d;
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
         s->ptr_serial = ser;
+        s->activation_serial = ser;
         wl_clip_set_serial(s, ser);
     }
     uint32_t btn = 0u;
@@ -1046,6 +1098,8 @@ static void reg_global(void *d, struct wl_registry *reg, uint32_t name, const ch
         if (s->xdg_base) xdg_wm_base_add_listener(s->xdg_base, &wm_l, s);
     } else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0 && !s->deco_mgr) {
         s->deco_mgr = wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
+    } else if (strcmp(iface, xdg_activation_v1_interface.name) == 0 && !state->activation) {
+        state->activation = wl_registry_bind(reg, name, &xdg_activation_v1_interface, 1);
     } else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0 && !s->cur_mgr) {
         s->cur_mgr = wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
 #if UI_LINUX_HAS_TEXT_INPUT
@@ -1165,6 +1219,14 @@ UI_LINUX_INTERNAL void teardown_wayland(LinuxShell *s) {
     if (s->ti_mgr) { zwp_text_input_manager_v3_destroy(s->ti_mgr); s->ti_mgr = NULL; }
 #endif
     WaylandRegistry *reg = wayland_registry(s);
+    if (reg && reg->activation_token) {
+        xdg_activation_token_v1_destroy(reg->activation_token);
+        reg->activation_token = NULL;
+    }
+    if (reg && reg->activation) {
+        xdg_activation_v1_destroy(reg->activation);
+        reg->activation = NULL;
+    }
     if (reg && reg->surface) zwlr_layer_surface_v1_destroy(reg->surface);
     if (reg && reg->manager) {
         if (zwlr_layer_shell_v1_get_version(reg->manager) >= ZWLR_LAYER_SHELL_V1_DESTROY_SINCE_VERSION)

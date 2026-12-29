@@ -87,6 +87,8 @@ struct AppState {
     clipboard_pending: Option<str> = .None
     move_pending: bool = false
     close_window: bool = false
+    present_pending: bool = false
+    present_token: str = ""
     daemon_up: bool = false
     daemon_lost: bool = false
     last_seen_clip_id: str = ""
@@ -284,7 +286,9 @@ fn trim_is_valid(s: AppState) -> bool {
 
 fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
     let was_up = s.daemon_up
-    match killcam.rpc.call(killcam.rpc.request("status")) {
+    let status_req = killcam.rpc.request("status")
+    status_req.ui_alive = true
+    match killcam.rpc.call(status_req) {
         .Ok(resp) => {
             s.daemon_up = true
             s.daemon_lost = false
@@ -292,7 +296,12 @@ fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net
                 let st: Option<killcam.rpc.Status> = try { Option.Some(std.json.decode<killcam.rpc.Status>(resp.result)?) } catch { _ => Option.None }
                 if st is .Some(v) {
                     let next_id = v.last_clip_id.clone()
+                    let previous_present = s.status.present_seq
                     s.status = v
+                    if was_up && s.status.present_seq != previous_present {
+                        s.present_pending = true
+                        s.present_token = s.status.activation_token.clone()
+                    }
                     if was_up && !next_id.is_empty() && next_id != s.last_seen_clip_id {
                         set_message(mut s, "Clip saved")
                     }

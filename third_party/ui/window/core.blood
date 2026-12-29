@@ -1434,6 +1434,23 @@ pub fn Window.begin_move(sh: ui.Window) -> bool needs { ui.WindowHost } {
     sh.core.host_handle() != 0u64 && ui.WindowHost.begin_window_move(sh.core.host_handle()) == 1u64
 }
 
+/// Raises the window and requests activation/keyboard focus from the compositor or window
+/// manager. On Wayland this uses `xdg_activation_v1`; on X11 `_NET_ACTIVE_WINDOW`. Returns `false`
+/// when closed or unsupported.
+@budget(max_heap_allocs: 0)
+pub fn Window.activate(sh: ui.Window) -> bool needs { ui.WindowHost } {
+    sh.core.host_handle() != 0u64 && ui.WindowHost.activate_window(sh.core.host_handle()) == 1u64
+}
+
+/// Raises the window using a compositor-provided activation token (for example from a tray
+/// click). Falls back to `Window.activate` on hosts without activation tokens. Returns `false`
+/// when closed or unsupported.
+pub fn Window.activate_with_token(sh: ui.Window, token: str) -> bool needs { ui.WindowHost } {
+    if sh.core.host_handle() == 0u64 || token.is_empty() { return false }
+    let bytes = ui.engine.shell_bytes(token)
+    ui.WindowHost.activate_window_with_token(sh.core.host_handle(), bytes.view_of()) == 1u64
+}
+
 /// Hides the window and yields/transfers activation to `target_pid` (`CAP_HIDE_TO_APP`).
 @budget(max_heap_allocs: 0)
 pub fn Window.hide_to_app(mut sh: ui.Window, target_pid: i32) -> bool needs { ui.WindowHost } {

@@ -246,6 +246,10 @@
 //   or invalid host with 0; returns 1 when applied or headless, 0 when unsupported, e.g. Linux X11/Wayland).
 // - blood_ui_begin_window_move: starts an interactive move from the current pointer press;
 //   returns 1 when the compositor/window manager accepted the request, 0 otherwise.
+// - blood_ui_activate_window: raises the window and requests keyboard focus; returns 1 when the
+//   activation request was sent, 0 otherwise.
+// - blood_ui_activate_window_with_token: raises the window using a compositor-provided activation
+//   token; returns 1 when the activation request was sent, 0 otherwise.
 // - blood_ui_present_frame: clips is FrameBuffers.clips (StrokeInst.meta[0] / TriInst.meta[0]
 //   index it; the host appends its own text and icon clips after it).
 // - blood_ui_font_metrics: out[0..4] = ascent, descent (positive), leading, cap height in points;

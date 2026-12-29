@@ -27,6 +27,7 @@ static int g_pending_action = 0;
 static int g_registered = 0;
 static char g_tooltip[512] = "Killcam";
 static char g_icon_name[96] = "io.github.metruzanca.Killcam-white";
+static char g_activation_token[512];
 static char g_idle_icon_name[96] = "io.github.metruzanca.Killcam-white";
 static int g_saving = 0;
 static uint64_t g_last_register_ms = 0;
@@ -416,6 +417,15 @@ static void handle_sni_message(DBusMessage *msg, const char *iface, const char *
     if (!iface || strcmp(iface, SNI_IFACE) != 0) {
         return send_error(msg, DBUS_ERROR_UNKNOWN_INTERFACE, "unknown interface");
     }
+    if (strcmp(member, "ProvideXdgActivationToken") == 0) {
+        DBusMessageIter in;
+        if (dbus_message_iter_init(msg, &in) && dbus_message_iter_get_arg_type(&in) == DBUS_TYPE_STRING) {
+            const char *token = NULL;
+            dbus_message_iter_get_basic(&in, &token);
+            if (token) snprintf(g_activation_token, sizeof(g_activation_token), "%s", token);
+        }
+        return send_empty_reply(msg);
+    }
     if (strcmp(member, "Activate") == 0) {
         g_pending_action = 1;
         return send_empty_reply(msg);
@@ -563,6 +573,19 @@ int32_t killcam_tray_start(const uint8_t *icon, size_t icon_len, uint64_t w, uin
     return 1;
 }
 
+uint64_t killcam_tray_take_activation_token(uint8_t *out, uint64_t cap) {
+    size_t len = strlen(g_activation_token);
+    if (!out || cap == 0uLL) return (uint64_t)len;
+    if (cap <= len) {
+        g_activation_token[0] = '\0';
+        return 0uLL;
+    }
+    memcpy(out, g_activation_token, len);
+    out[len] = 0u;
+    g_activation_token[0] = '\0';
+    return (uint64_t)len;
+}
+
 int32_t killcam_tray_poll(void) {
     if (!g_conn) return 0;
     if (!g_registered && now_ms() - g_last_register_ms > 5000u) {
@@ -604,6 +627,7 @@ void killcam_tray_stop(void) {
     dbus_connection_unref(g_conn);
     g_conn = NULL;
     g_registered = 0;
+    g_activation_token[0] = '\0';
     free(g_icon);
     free(g_icon_argb);
     g_icon = NULL;

@@ -492,6 +492,12 @@ pub extern service WindowHost {
     /// Starts an interactive window move driven by the compositor/window manager using the
     /// current pointer press (Wayland `xdg_toplevel.move`, X11 `_NET_WM_MOVERESIZE`).
     fn begin_window_move(host: u64) -> u64 = "blood_ui_begin_window_move"
+    /// Raises the window and requests activation/keyboard focus (Wayland `xdg_activation_v1`,
+    /// X11 `_NET_ACTIVE_WINDOW`). Returns 1 when the request was sent, 0 otherwise.
+    fn activate_window(host: u64) -> u64 = "blood_ui_activate_window"
+    /// Raises the window using a compositor-provided activation token (Wayland `xdg_activation_v1`),
+    /// or falls back to `activate_window` on platforms without tokens. Returns 1 when sent.
+    fn activate_window_with_token(host: u64, token: [u8]) -> u64 = "blood_ui_activate_window_with_token"
     fn hide_to_app(host: u64, target_pid: i32) -> u64 = "blood_ui_hide_to_app"
     fn launch_prev_pid(host: u64) -> i32 = "blood_ui_launch_prev_pid"
     fn reload_shaders(host: u64, msl: [u8]) -> u64 = "blood_ui_reload_shaders"

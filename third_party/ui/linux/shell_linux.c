@@ -2305,6 +2305,26 @@ uint64_t blood_ui_begin_window_move(uint64_t host) {
     if (s->kind == UI_SURFACE_XCB) return x11_begin_move(s);
     return 0uLL;
 }
+uint64_t blood_ui_activate_window(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead) return 0uLL;
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_activate_window(s);
+    if (s->kind == UI_SURFACE_XCB) return x11_activate_window(s);
+    return 0uLL;
+}
+
+uint64_t blood_ui_activate_window_with_token(uint64_t host, const uint8_t *token, uint64_t token_len) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead || !token || token_len == 0uLL || token_len >= 1024uLL || memchr(token, 0, (size_t)token_len) != NULL) return 0uLL;
+    if (s->kind == UI_SURFACE_WAYLAND) {
+        char buf[1024];
+        memcpy(buf, token, (size_t)token_len);
+        buf[token_len] = '\0';
+        return wayland_activate_window_with_token(s, buf);
+    }
+    if (s->kind == UI_SURFACE_XCB) return x11_activate_window(s);
+    return 0uLL;
+}
 uint64_t blood_ui_hide_to_app(uint64_t host, int32_t target_pid) { (void)host; (void)target_pid; return 0u; }
 int32_t  blood_ui_launch_prev_pid(uint64_t host) { (void)host; return 0; }
 uint64_t blood_ui_reload_shaders(uint64_t host, const uint8_t *msl_src, uint64_t msl_len) {
@@ -2684,6 +2704,10 @@ uint64_t blood_ui_panel_origin(uint64_t host, float *xy_out, uint64_t xy_cap) {
 }
 uint64_t blood_ui_set_panel_origin(uint64_t host, float x, float y) { (void)host; (void)x; (void)y; return 0u; }
 uint64_t blood_ui_begin_window_move(uint64_t host) { (void)host; return 0u; }
+uint64_t blood_ui_activate_window(uint64_t host) { (void)host; return 0u; }
+uint64_t blood_ui_activate_window_with_token(uint64_t host, const uint8_t *token, uint64_t token_len) {
+    (void)host; (void)token; (void)token_len; return 0u;
+}
 uint64_t blood_ui_hide_to_app(uint64_t host, int32_t target_pid) { (void)host; (void)target_pid; return 0u; }
 int32_t  blood_ui_launch_prev_pid(uint64_t host) { (void)host; return 0; }
 uint64_t blood_ui_reload_shaders(uint64_t host, const uint8_t *msl_src, uint64_t msl_len) {
