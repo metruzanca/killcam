@@ -653,6 +653,13 @@ UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind) {
     return 1uLL;
 }
 
+UI_LINUX_INTERNAL uint64_t wayland_begin_move(LinuxShell *s) {
+    if (!s || s->kind != UI_SURFACE_WAYLAND || !s->wl_dpy || !s->xdg_top || !s->wl_seat || s->ptr_serial == 0u) return 0uLL;
+    xdg_toplevel_move(s->xdg_top, s->wl_seat, s->ptr_serial);
+    if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return 0uLL; }
+    return 1uLL;
+}
+
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {
     (void)p;
     LinuxShell *s = d;
@@ -700,7 +707,10 @@ static inline bool wayland_button_code(uint32_t button, uint32_t *out) {
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t ser, uint32_t t, uint32_t button, uint32_t state) {
     (void)p; (void)t;
     LinuxShell *s = d;
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+        s->ptr_serial = ser;
+        wl_clip_set_serial(s, ser);
+    }
     uint32_t btn = 0u;
     if (wayland_button_code(button, &btn)) {
         bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;

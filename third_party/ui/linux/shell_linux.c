@@ -2297,6 +2297,14 @@ uint64_t blood_ui_set_panel_origin(uint64_t host, float x, float y) {
     BORROW_SHELL(s, host);
     return s && !s->dead && s->kind == UI_SURFACE_XCB && x11_set_panel_origin(s, x, y);
 }
+
+uint64_t blood_ui_begin_window_move(uint64_t host) {
+    BORROW_SHELL(s, host);
+    if (!s || s->dead) return 0uLL;
+    if (s->kind == UI_SURFACE_WAYLAND) return wayland_begin_move(s);
+    if (s->kind == UI_SURFACE_XCB) return x11_begin_move(s);
+    return 0uLL;
+}
 uint64_t blood_ui_hide_to_app(uint64_t host, int32_t target_pid) { (void)host; (void)target_pid; return 0u; }
 int32_t  blood_ui_launch_prev_pid(uint64_t host) { (void)host; return 0; }
 uint64_t blood_ui_reload_shaders(uint64_t host, const uint8_t *msl_src, uint64_t msl_len) {
@@ -2675,6 +2683,7 @@ uint64_t blood_ui_panel_origin(uint64_t host, float *xy_out, uint64_t xy_cap) {
     (void)host; (void)xy_out; (void)xy_cap; return 0u;
 }
 uint64_t blood_ui_set_panel_origin(uint64_t host, float x, float y) { (void)host; (void)x; (void)y; return 0u; }
+uint64_t blood_ui_begin_window_move(uint64_t host) { (void)host; return 0u; }
 uint64_t blood_ui_hide_to_app(uint64_t host, int32_t target_pid) { (void)host; (void)target_pid; return 0u; }
 int32_t  blood_ui_launch_prev_pid(uint64_t host) { (void)host; return 0; }
 uint64_t blood_ui_reload_shaders(uint64_t host, const uint8_t *msl_src, uint64_t msl_len) {

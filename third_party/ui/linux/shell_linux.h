@@ -327,6 +327,7 @@ UI_LINUX_INTERNAL uint64_t wayland_set_visible(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_toggle_fullscreen(LinuxShell *s);
 UI_LINUX_INTERNAL void     wayland_set_title(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t wayland_set_cursor(LinuxShell *s, uint32_t kind);
+UI_LINUX_INTERNAL uint64_t wayland_begin_move(LinuxShell *s);
 UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMetrics *out);
 #if UI_LINUX_HAS_TEXT_INPUT
 UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor next);
@@ -336,6 +337,7 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
 UI_LINUX_INTERNAL void     configure_x11_window_size(LinuxShell *s);
 UI_LINUX_INTERNAL bool     x11_panel_origin(LinuxShell *s, float *xy);
 UI_LINUX_INTERNAL bool     x11_set_panel_origin(LinuxShell *s, float x, float y);
+UI_LINUX_INTERNAL uint64_t x11_begin_move(LinuxShell *s);
 UI_LINUX_INTERNAL void     sync_x11_min_size(LinuxShell *s);
 UI_LINUX_INTERNAL bool     open_x11(LinuxShell *s);
 UI_LINUX_INTERNAL void     teardown_x11(LinuxShell *s);

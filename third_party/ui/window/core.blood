@@ -1426,6 +1426,14 @@ pub fn Window.set_panel_origin(mut sh: ui.Window, x: f32, y: f32) -> bool needs 
     sh.core.host_handle() != 0u64 && sh.caps.has(ui.CAP_PANEL_ORIGIN) && ui.WindowHost.set_panel_origin(sh.core.host_handle(), x, y) == 1u64
 }
 
+/// Starts an interactive move of the window with the pointer press that began the drag.
+/// On Wayland this calls `xdg_toplevel.move` with the current pointer serial; on X11 it sends
+/// `_NET_WM_MOVERESIZE` to the window manager. Returns `false` when closed or unsupported.
+@budget(max_heap_allocs: 0)
+pub fn Window.begin_move(sh: ui.Window) -> bool needs { ui.WindowHost } {
+    sh.core.host_handle() != 0u64 && ui.WindowHost.begin_window_move(sh.core.host_handle()) == 1u64
+}
+
 /// Hides the window and yields/transfers activation to `target_pid` (`CAP_HIDE_TO_APP`).
 @budget(max_heap_allocs: 0)
 pub fn Window.hide_to_app(mut sh: ui.Window, target_pid: i32) -> bool needs { ui.WindowHost } {

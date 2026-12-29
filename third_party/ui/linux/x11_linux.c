@@ -1698,6 +1698,32 @@ UI_LINUX_INTERNAL void x11_set_title(LinuxShell *s) {
     xcb_flush(s->xcb);
 }
 
+UI_LINUX_INTERNAL uint64_t x11_begin_move(LinuxShell *s) {
+    if (!s || s->kind != UI_SURFACE_XCB || !s->xcb || !s->xwin || !s->xroot) return 0uLL;
+    xcb_atom_t atom = intern(s->xcb, "_NET_WM_MOVERESIZE");
+    if (atom == XCB_ATOM_NONE) return 0uLL;
+    int32_t rx = 0, ry = 0;
+    xcb_query_pointer_reply_t *qp = xcb_query_pointer_reply(s->xcb, xcb_query_pointer(s->xcb, s->xroot), NULL);
+    if (qp) { rx = qp->root_x; ry = qp->root_y; }
+    free(qp);
+    xcb_client_message_event_t cm;
+    memset(&cm, 0, sizeof(cm));
+    cm.response_type = XCB_CLIENT_MESSAGE;
+    cm.format = 32;
+    cm.window = s->xwin;
+    cm.type = atom;
+    cm.data.data32[0] = (uint32_t)rx;
+    cm.data.data32[1] = (uint32_t)ry;
+    cm.data.data32[2] = 8u; // _NET_WM_MOVERESIZE_MOVE
+    cm.data.data32[3] = 1u; // left button
+    cm.data.data32[4] = 1u; // pointer source
+    xcb_send_event(s->xcb, 0, s->xroot,
+                   XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
+                   (const char *)&cm);
+    xcb_flush(s->xcb);
+    return xcb_connection_has_error(s->xcb) ? 0uLL : 1uLL;
+}
+
 UI_LINUX_INTERNAL uint64_t x11_toggle_fullscreen(LinuxShell *s) {
     if (!s->xcb) return 0;
     // _NET_WM_STATE_TOGGLE (2) of the fullscreen state, sent to the root as the EWMH asks.

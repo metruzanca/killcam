@@ -489,6 +489,9 @@ pub extern service WindowHost {
     fn panel_has_key_focus(host: u64) -> u64 = "blood_ui_panel_has_key_focus"
     fn panel_origin(host: u64, mut xy_out: [f32]) -> u64 = "blood_ui_panel_origin"
     fn set_panel_origin(host: u64, x: f32, y: f32) -> u64 = "blood_ui_set_panel_origin"
+    /// Starts an interactive window move driven by the compositor/window manager using the
+    /// current pointer press (Wayland `xdg_toplevel.move`, X11 `_NET_WM_MOVERESIZE`).
+    fn begin_window_move(host: u64) -> u64 = "blood_ui_begin_window_move"
     fn hide_to_app(host: u64, target_pid: i32) -> u64 = "blood_ui_hide_to_app"
     fn launch_prev_pid(host: u64) -> i32 = "blood_ui_launch_prev_pid"
     fn reload_shaders(host: u64, msl: [u8]) -> u64 = "blood_ui_reload_shaders"
