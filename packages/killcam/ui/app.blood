@@ -105,6 +105,7 @@ fn step_video(mut s: AppState, mut sh: ui.Window) needs { ui.WindowHost, killcam
                 if dur > 0 {
                     s.video_duration_ms = dur
                 }
+                apply_audio_mutes(s, clip.clone())
                 killcam.platform.video_play()
                 s.video_playing = true
             } else {

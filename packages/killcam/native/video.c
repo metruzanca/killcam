@@ -7,13 +7,58 @@
 
 static GstElement *g_pipeline = NULL;
 static GstElement *g_sink = NULL;
+static GstElement *g_mixer = NULL;
 static uint8_t *g_pending = NULL;
 static size_t g_pending_len = 0;
 static uint32_t g_frame_w = 0, g_frame_h = 0;
 static int g_playing = 0;
 static int g_preroll_consumed = 0;
+static int g_mix_idx = -1;
+static int g_mic_idx = -1;
+static int g_game_idx = -1;
+static int g_discord_idx = -1;
+static int g_mute_mic = 0;
+static int g_mute_game = 0;
+static int g_mute_discord = 0;
 
 void killcam_video_close(void);
+
+static void apply_audio_mix(void) {
+    if (!g_pipeline) return;
+    int n_audio = 0;
+    g_object_get(g_pipeline, "n-audio", &n_audio, NULL);
+    if (n_audio <= 0) return;
+    int has_sources = g_mix_idx >= 0 && n_audio > 1
+        && (g_mic_idx >= 0 || g_game_idx >= 0 || g_discord_idx >= 0);
+    double scale = has_sources ? 1.0 / (double)(n_audio - 1) : 1.0;
+    int mix_stream = g_mix_idx >= 0 ? g_mix_idx : 0;
+    for (int i = 0; i < n_audio; i++) {
+        GstPad *pad = NULL;
+        g_signal_emit_by_name(g_pipeline, "get-audio-pad", i, &pad);
+        if (!pad) continue;
+        gboolean mute = FALSE;
+        double volume = 1.0;
+        if (has_sources) {
+            if (i == g_mix_idx) {
+                mute = TRUE;
+            } else {
+                volume = scale;
+                if (i == g_mic_idx && g_mute_mic) mute = TRUE;
+                if (i == g_game_idx && g_mute_game) mute = TRUE;
+                if (i == g_discord_idx && g_mute_discord) mute = TRUE;
+            }
+        } else {
+            if (i != mix_stream) mute = TRUE;
+        }
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(pad), "mute")) {
+            g_object_set(pad, "mute", mute, NULL);
+        }
+        if (g_object_class_find_property(G_OBJECT_GET_CLASS(pad), "volume")) {
+            g_object_set(pad, "volume", volume, NULL);
+        }
+        gst_object_unref(pad);
+    }
+}
 
 static void clear_pending(void) {
     free(g_pending);
@@ -73,8 +118,13 @@ int32_t killcam_video_open(const uint8_t *path, size_t len) {
         g_free(uri);
         return 0;
     }
+    GstElement *mixer = gst_element_factory_make("audiomixer", "killcam_mixer");
+    if (mixer) {
+        g_mixer = GST_ELEMENT(gst_object_ref_sink(mixer));
+    }
     GstElement *sink = gst_element_factory_make("appsink", "killcam_sink");
     if (!sink) {
+        if (g_mixer) { gst_object_unref(g_mixer); g_mixer = NULL; }
         gst_object_unref(g_pipeline);
         g_pipeline = NULL;
         g_free(uri);
@@ -87,8 +137,16 @@ int32_t killcam_video_open(const uint8_t *path, size_t len) {
     gst_caps_unref(caps);
     gint play_flags = 0x1 | 0x2 | 0x10;
     g_object_set(g_pipeline, "uri", uri, "video-sink", sink, "flags", play_flags, NULL);
+    if (g_mixer) g_object_set(g_pipeline, "audio-stream-combiner", g_mixer, NULL);
     g_free(uri);
     g_sink = sink;
+    g_mix_idx = -1;
+    g_mic_idx = -1;
+    g_game_idx = -1;
+    g_discord_idx = -1;
+    g_mute_mic = 0;
+    g_mute_game = 0;
+    g_mute_discord = 0;
     g_playing = 0;
     g_preroll_consumed = 0;
     clear_pending();
@@ -97,19 +155,33 @@ int32_t killcam_video_open(const uint8_t *path, size_t len) {
     return 1;
 }
 
+void killcam_video_set_audio_state(int32_t mix_idx, int32_t mic_idx, int32_t game_idx, int32_t discord_idx,
+                                   int32_t mute_mic, int32_t mute_game, int32_t mute_discord) {
+    g_mix_idx = (int)mix_idx;
+    g_mic_idx = (int)mic_idx;
+    g_game_idx = (int)game_idx;
+    g_discord_idx = (int)discord_idx;
+    g_mute_mic = mute_mic ? 1 : 0;
+    g_mute_game = mute_game ? 1 : 0;
+    g_mute_discord = mute_discord ? 1 : 0;
+    apply_audio_mix();
+}
+
 void killcam_video_close(void) {
     clear_pending();
     if (g_pipeline) {
         gst_element_set_state(g_pipeline, GST_STATE_NULL);
         gst_element_get_state(g_pipeline, NULL, NULL, GST_SECOND);
+        gst_object_unref(g_pipeline);
+        g_pipeline = NULL;
+    }
+    if (g_mixer) {
+        gst_object_unref(g_mixer);
+        g_mixer = NULL;
     }
     if (g_sink) {
         gst_object_unref(g_sink);
         g_sink = NULL;
-    }
-    if (g_pipeline) {
-        gst_object_unref(g_pipeline);
-        g_pipeline = NULL;
     }
     g_playing = 0;
     g_preroll_consumed = 0;
@@ -120,6 +192,7 @@ void killcam_video_close(void) {
 void killcam_video_play(void) {
     if (!g_pipeline) return;
     gst_element_set_state(g_pipeline, GST_STATE_PLAYING);
+    apply_audio_mix();
     g_playing = 1;
 }
 

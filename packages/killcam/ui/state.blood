@@ -67,6 +67,9 @@ enum Msg {
     WindowDragStart
     PrevClip
     NextClip
+    ToggleMuteMic
+    ToggleMuteGame
+    ToggleMuteDiscord
 }
 
 struct ThumbEntry {
@@ -111,6 +114,9 @@ struct AppState {
     video_pos_ms: i64 = 0
     video_duration_ms: i64 = 0
     video_error: str = ""
+    mute_mic: bool = false
+    mute_game: bool = false
+    mute_discord: bool = false
     ui_tick: u64 = 0
 
     // Settings
@@ -321,6 +327,30 @@ fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net
     }
 }
 
+fn clip_track_index(tracks: Vec<str>, name: str) -> i32 {
+    let i: u64 = 0u64
+    while i < tracks.len() {
+        if tracks[i] == name {
+            return i.to_i32()
+        }
+        i += 1u64
+    }
+    -1i32
+}
+
+fn apply_audio_mutes(s: AppState, clip: killcam.core.ClipView) needs { killcam.platform.Video } {
+    let mix = clip_track_index(clip.tracks.clone(), "Mix")
+    let mic = clip_track_index(clip.tracks.clone(), "Mic")
+    let game = clip_track_index(clip.tracks.clone(), "Game")
+    let discord = clip_track_index(clip.tracks.clone(), "Discord")
+    killcam.platform.video_set_audio_state(
+        mix, mic, game, discord,
+        if s.mute_mic { 1i32 } else { 0i32 },
+        if s.mute_game { 1i32 } else { 0i32 },
+        if s.mute_discord { 1i32 } else { 0i32 },
+    )
+}
+
 fn open_modal(mut s: AppState, id: str) {
     match clip_by_id(s, id.clone()) {
         .Some(clip) => {
@@ -335,6 +365,9 @@ fn open_modal(mut s: AppState, id: str) {
             s.share_select_open = false
             s.modal_confirm_delete = false
             s.video_error = ""
+            s.mute_mic = false
+            s.mute_game = false
+            s.mute_discord = false
         }
         .None => ()
     }
@@ -633,6 +666,27 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .NextClip => {
             match adjacent_clip_id(s, 1i64) {
                 .Some(id) => open_modal(mut s, id)
+                .None => ()
+            }
+        }
+        .ToggleMuteMic => {
+            s.mute_mic = !s.mute_mic
+            match modal_clip(s) {
+                .Some(clip) => apply_audio_mutes(s, clip)
+                .None => ()
+            }
+        }
+        .ToggleMuteGame => {
+            s.mute_game = !s.mute_game
+            match modal_clip(s) {
+                .Some(clip) => apply_audio_mutes(s, clip)
+                .None => ()
+            }
+        }
+        .ToggleMuteDiscord => {
+            s.mute_discord = !s.mute_discord
+            match modal_clip(s) {
+                .Some(clip) => apply_audio_mutes(s, clip)
                 .None => ()
             }
         }
