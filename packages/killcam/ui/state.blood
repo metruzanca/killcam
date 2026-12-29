@@ -70,6 +70,7 @@ enum Msg {
     ToggleMuteMic
     ToggleMuteGame
     ToggleMuteDiscord
+    CloseWindow
 }
 
 struct ThumbEntry {
@@ -85,6 +86,7 @@ struct AppState {
     error: str = ""
     clipboard_pending: Option<str> = .None
     move_pending: bool = false
+    close_window: bool = false
     daemon_up: bool = false
     daemon_lost: bool = false
     last_seen_clip_id: str = ""
@@ -690,6 +692,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
                 .None => ()
             }
         }
+        .CloseWindow => s.close_window = true
     }
 }
 

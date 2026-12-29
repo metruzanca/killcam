@@ -220,6 +220,7 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
                 v.text("status", status_text, if !s.status.error.is_empty() { error_st } else { muted_st })
                 v.space()
                 v.text("drag_hint", "Drag to move", hint_st)
+                small_secondary_button(mut v, "close_window", "Close", Msg.CloseWindow, false)
             }
             v.rect("topbar_line", ui.Box { w: .Fill, h: .Fixed(1.0), style: line_st })
             v.col("content", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0) }) { mut v =>
@@ -322,7 +323,7 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net,
                 .On { slot, msg } => {
                     let sink = r.begin_on_any(slot)
                     handle_msg(mut s, msg)
-                    if s.daemon_lost {
+                    if s.daemon_lost || s.close_window {
                         r.request_quit()
                     }
                     pump = r.end_on_any(slot, move sink)
