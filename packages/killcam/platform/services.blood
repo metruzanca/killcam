@@ -142,3 +142,30 @@ test "parses audio devices and app streams" {
     let streams = parse_app_streams("Firefox\nfirefox\nDiscord\n")
     assert streams == ["Firefox", "Discord"]
 }
+
+pub fn launch_ui() needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let exe = try { std.sys.Process.self_path()? } catch { _ => return }
+    let dir = try { std.path.parent(exe)? } catch { _ => return }
+    let bin = std.path.join(dir, "killcam")
+    let path = if std.sys.Fs.exists(bin.clone()) ?? false { bin } else { "killcam".clone() }
+    let cmd = std.sys.command(path)
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Null
+        stderr: .Null
+        own_group: false
+        reset_sigpipe: true
+        detached: true
+    }
+    let child: Option<std.sys.IoChild> = try { Option.Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => Option.None }
+    match move child {
+        .Some(handle) => match std.sys.IoChild.detach(move handle) {
+            .Ok(_) => ()
+            .Err(err) => {
+                let std.sys.IoDetachError { child, error: _ } = move err
+                std.sys.IoChild.abort(move child)
+            }
+        }
+        .None => ()
+    }
+}

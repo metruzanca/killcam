@@ -1,0 +1,192 @@
+#include <gst/gst.h>
+#include <gst/app/gstappsink.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static GstElement *g_pipeline = NULL;
+static GstElement *g_sink = NULL;
+static uint8_t *g_pending = NULL;
+static size_t g_pending_len = 0;
+static uint32_t g_frame_w = 0, g_frame_h = 0;
+static int g_playing = 0;
+static int g_preroll_consumed = 0;
+
+void killcam_video_close(void);
+
+static void clear_pending(void) {
+    free(g_pending);
+    g_pending = NULL;
+    g_pending_len = 0;
+}
+
+static int store_sample(GstSample *sample) {
+    if (!sample) return 0;
+    GstCaps *caps = gst_sample_get_caps(sample);
+    if (!caps) return 0;
+    GstStructure *st = gst_caps_get_structure(caps, 0);
+    int w = 0, h = 0;
+    if (!st || !gst_structure_get_int(st, "width", &w) || !gst_structure_get_int(st, "height", &h)) return 0;
+    if (w <= 0 || h <= 0) return 0;
+    size_t need = (size_t)w * (size_t)h * 4u;
+    GstBuffer *buf = gst_sample_get_buffer(sample);
+    if (!buf) return 0;
+    GstMapInfo map;
+    if (!gst_buffer_map(buf, &map, GST_MAP_READ)) return 0;
+    if (map.size < need) {
+        gst_buffer_unmap(buf, &map);
+        return 0;
+    }
+    uint8_t *copy = malloc(need);
+    if (!copy) {
+        gst_buffer_unmap(buf, &map);
+        return 0;
+    }
+    memcpy(copy, map.data, need);
+    gst_buffer_unmap(buf, &map);
+    free(g_pending);
+    g_pending = copy;
+    g_pending_len = need;
+    g_frame_w = (uint32_t)w;
+    g_frame_h = (uint32_t)h;
+    return 1;
+}
+
+int32_t killcam_video_open(const uint8_t *path, size_t len) {
+    killcam_video_close();
+    if (!path || len == 0) return 0;
+    char *cpath = malloc(len + 1);
+    if (!cpath) return 0;
+    memcpy(cpath, path, len);
+    cpath[len] = '\0';
+    gst_init(NULL, NULL);
+    GError *err = NULL;
+    char *uri = gst_filename_to_uri(cpath, &err);
+    free(cpath);
+    if (!uri) {
+        if (err) g_error_free(err);
+        return 0;
+    }
+    g_pipeline = gst_element_factory_make("playbin", "killcam_playbin");
+    if (!g_pipeline) {
+        g_free(uri);
+        return 0;
+    }
+    GstElement *sink = gst_element_factory_make("appsink", "killcam_sink");
+    if (!sink) {
+        gst_object_unref(g_pipeline);
+        g_pipeline = NULL;
+        g_free(uri);
+        return 0;
+    }
+    gst_object_ref_sink(sink);
+    GstCaps *caps = gst_caps_from_string("video/x-raw,format=RGBA");
+    g_object_set(sink, "caps", caps, "emit-signals", FALSE, "sync", TRUE,
+                 "max-buffers", 1, "drop", TRUE, NULL);
+    gst_caps_unref(caps);
+    gint play_flags = 0x1 | 0x2 | 0x10;
+    g_object_set(g_pipeline, "uri", uri, "video-sink", sink, "flags", play_flags, NULL);
+    g_free(uri);
+    g_sink = sink;
+    g_playing = 0;
+    g_preroll_consumed = 0;
+    clear_pending();
+    gst_element_set_state(g_pipeline, GST_STATE_PAUSED);
+    gst_element_get_state(g_pipeline, NULL, NULL, 2 * GST_SECOND);
+    return 1;
+}
+
+void killcam_video_close(void) {
+    clear_pending();
+    if (g_pipeline) {
+        gst_element_set_state(g_pipeline, GST_STATE_NULL);
+        gst_element_get_state(g_pipeline, NULL, NULL, GST_SECOND);
+    }
+    if (g_sink) {
+        gst_object_unref(g_sink);
+        g_sink = NULL;
+    }
+    if (g_pipeline) {
+        gst_object_unref(g_pipeline);
+        g_pipeline = NULL;
+    }
+    g_playing = 0;
+    g_preroll_consumed = 0;
+    g_frame_w = 0;
+    g_frame_h = 0;
+}
+
+void killcam_video_play(void) {
+    if (!g_pipeline) return;
+    gst_element_set_state(g_pipeline, GST_STATE_PLAYING);
+    g_playing = 1;
+}
+
+void killcam_video_pause(void) {
+    if (!g_pipeline) return;
+    gst_element_set_state(g_pipeline, GST_STATE_PAUSED);
+    g_playing = 0;
+    g_preroll_consumed = 0;
+}
+
+int32_t killcam_video_is_playing(void) {
+    return g_playing;
+}
+
+void killcam_video_seek_ms(uint64_t ms) {
+    if (!g_pipeline) return;
+    gst_element_seek_simple(g_pipeline, GST_FORMAT_TIME,
+                            (GstSeekFlags)(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
+                            (gint64)(ms * GST_MSECOND));
+    g_preroll_consumed = 0;
+}
+
+int64_t killcam_video_position_ms(void) {
+    if (!g_pipeline) return -1;
+    gint64 pos = 0;
+    if (!gst_element_query_position(g_pipeline, GST_FORMAT_TIME, &pos)) return -1;
+    return (int64_t)(pos / GST_MSECOND);
+}
+
+int64_t killcam_video_duration_ms(void) {
+    if (!g_pipeline) return -1;
+    gint64 dur = 0;
+    if (!gst_element_query_duration(g_pipeline, GST_FORMAT_TIME, &dur)) return -1;
+    return (int64_t)(dur / GST_MSECOND);
+}
+
+uint64_t killcam_video_frame_size(void) {
+    return (uint64_t)g_frame_w * (uint64_t)g_frame_h * 4u;
+}
+
+uint64_t killcam_video_frame_width(void) {
+    return (uint64_t)g_frame_w;
+}
+
+uint64_t killcam_video_frame_height(void) {
+    return (uint64_t)g_frame_h;
+}
+
+int64_t killcam_video_poll_frame(uint8_t *out, size_t cap) {
+    if (!g_pipeline || !g_sink) return 0;
+    if (g_pending_len == 0) {
+        GstSample *sample = NULL;
+        if (g_playing) {
+            sample = gst_app_sink_try_pull_sample(GST_APP_SINK(g_sink), 0);
+        } else if (!g_preroll_consumed) {
+            sample = gst_app_sink_try_pull_preroll(GST_APP_SINK(g_sink), 0);
+            if (sample) g_preroll_consumed = 1;
+        }
+        if (sample) {
+            store_sample(sample);
+            gst_sample_unref(sample);
+        }
+    }
+    if (g_pending_len == 0) return 0;
+    if (cap < g_pending_len) return -1;
+    memcpy(out, g_pending, g_pending_len);
+    int64_t n = (int64_t)g_pending_len;
+    clear_pending();
+    return n;
+}

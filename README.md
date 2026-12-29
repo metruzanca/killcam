@@ -14,8 +14,10 @@ Ported and tested in Blood:
 - Native `pkg/ui` window (`killcam`) with clip library, metadata and tag editing, trim, versions, restore, share/upload status, delete confirmation, settings, and live 500 ms polling.
 - Native UI and daemon build in the Nix shell with a vendored `pkg/ui` snapshot and `wgpu-native`.
 - `share-proxy`: Blood HTTP service with SigV4 presigned GET/HEAD, Range forwarding, key validation, and prefix restriction. Responses are buffered up to `PROXY_MAX_BYTES` (default 512 MiB).
+- Embedded GStreamer video playback in the native UI with Play/Pause, +/-5 second seeks, Start/End, position display, and automatic reload when the active clip version changes.
+- Tray icon via StatusNotifierItem with Open Killcam, Save clip now, Quit, and live tooltip status.
 
-Not ported yet: embedded video playback in the UI and the tray icon.
+Known simplifications: the UI exposes trim start/end fields rather than draggable timeline handles, the daemon runs media jobs synchronously, and `share-proxy` buffers upstream responses instead of streaming them.
 
 ## Build and run
 
@@ -66,7 +68,8 @@ Sidecars use the existing `ClipMeta` schema, including `shares` records and `_vN
 - `packages/killcam/cli/`: `killcamctl`
 - `packages/killcam/ui/`: `killcam` native `pkg/ui` app
 - `packages/share-proxy/`: Blood S3 share proxy service
-- `third_party/`: vendored Blood `ui` and its dependencies for local native builds
+- `packages/killcam/native/`: libdbus tray shim and GStreamer video player shim
+- `third_party/`: vendored Blood `ui` (and its dependencies) plus WebGPU headers for native builds
 - `shell.nix`: Nix development shell
 - `scripts/smoke-daemon.sh`: end-to-end daemon test
 - `docs/adr/`: design decisions

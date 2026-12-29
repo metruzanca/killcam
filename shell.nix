@@ -23,7 +23,7 @@ let
     pkgs.wayland
     pkgs.vulkan-loader
     pkgs.wgpu-native
-    pkgs.dbus
+    pkgs.dbus.lib
   ];
 in
 pkgs.mkShell {
@@ -33,7 +33,7 @@ pkgs.mkShell {
     pkgs.clang
     pkgs.pkg-config
     pkgs.python3
-    pkgs.dbus
+    pkgs.dbus.lib
   ];
 
   buildInputs = runtimeLibs ++ [
@@ -59,6 +59,22 @@ pkgs.mkShell {
     export WGPU_NATIVE_LIB="${pkgs.wgpu-native}/lib"
     export NIX_LDFLAGS="''${NIX_LDFLAGS:-} -L${pkgs.wgpu-native}/lib -lwgpu_native"
     export SSL_CERT_FILE="${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
-    export BLOOD_CC="$(command -v clang)"
+    mkdir -p .dev
+    gst_cflags="$(pkg-config --cflags gstreamer-1.0 gstreamer-app-1.0 gobject-2.0 glib-2.0)"
+    gst_ldflags="$(pkg-config --libs-only-L gstreamer-1.0 gstreamer-app-1.0 gobject-2.0 glib-2.0)"
+    cat > .dev/clang <<WRAP
+#!/bin/sh
+exec ${pkgs.clang}/bin/clang \\
+  -I${pkgs.dbus.dev}/include/dbus-1.0 \\
+  -I${pkgs.dbus.lib}/lib/dbus-1.0/include \\
+  -I${pkgs.wgpu-native.dev}/include \\
+  $gst_cflags \\
+  $gst_ldflags \\
+  -L${pkgs.wgpu-native}/lib -lwgpu_native \\
+  -L${pkgs.dbus.lib}/lib -ldbus-1 \\
+  "\$@"
+WRAP
+    chmod +x .dev/clang
+    export BLOOD_CC="$PWD/.dev/clang"
   '';
 }

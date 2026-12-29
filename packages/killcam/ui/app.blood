@@ -50,6 +50,12 @@ enum Msg {
     ToggleSound
     ToggleAutostart
     TogglePathStyle
+    VideoTick
+    TogglePlay
+    SeekBack
+    SeekForward
+    SeekStart
+    SeekEnd
 }
 
 struct AppState {
@@ -89,6 +95,16 @@ struct AppState {
     s3_secret: str = ""
     audio_devices: Vec<killcam.rpc.AudioDevice> = []
     app_streams: Vec<str> = []
+    video_loaded_path: str = ""
+    video_image: Option<ui.ImageId> = .None
+    video_frame: Vec<u8> = []
+    video_w: u64 = 0
+    video_h: u64 = 0
+    video_playing: bool = false
+    video_pos_ms: i64 = 0
+    video_duration_ms: i64 = 0
+    video_error: str = ""
+    ui_tick: u64 = 0
 }
 
 fn preset_at(ix: u64) -> str {
@@ -290,7 +306,7 @@ fn simple_rpc(mut s: AppState, req: killcam.rpc.RpcRequest, ok_msg: str) needs {
     }
 }
 
-fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix, std.sys.Net, killcam.platform.Video } {
     match move msg {
         .Poll => refresh_clips(mut s)
         .Page(p) => {
@@ -408,6 +424,49 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .ToggleSound => s.base_cfg.sound.enabled = !s.base_cfg.sound.enabled
         .ToggleAutostart => s.base_cfg.autostart = !s.base_cfg.autostart
         .TogglePathStyle => s.base_cfg.share.s3.path_style = !s.base_cfg.share.s3.path_style
+        .VideoTick => {
+            s.ui_tick += 1
+            if !s.video_loaded_path.is_empty() {
+                let pos = killcam.platform.video_position_ms()
+                if pos >= 0 { s.video_pos_ms = pos }
+                let dur = killcam.platform.video_duration_ms()
+                if dur > 0 { s.video_duration_ms = dur }
+            }
+        }
+        .TogglePlay => {
+            if !s.video_loaded_path.is_empty() {
+                s.video_playing = !s.video_playing
+                if s.video_playing { killcam.platform.video_play() } else { killcam.platform.video_pause() }
+            }
+        }
+        .SeekBack => {
+            if !s.video_loaded_path.is_empty() {
+                let target = if s.video_pos_ms > 5000 { (s.video_pos_ms - 5000).to_u64() } else { 0u64 }
+                killcam.platform.video_seek_ms(target)
+                s.video_pos_ms = target.to_i64()
+            }
+        }
+        .SeekForward => {
+            if !s.video_loaded_path.is_empty() {
+                let target = (s.video_pos_ms + 5000).to_u64()
+                if s.video_duration_ms > 0 { target = std.num.min(target, s.video_duration_ms.to_u64()) }
+                killcam.platform.video_seek_ms(target)
+                s.video_pos_ms = target.to_i64()
+            }
+        }
+        .SeekStart => {
+            if !s.video_loaded_path.is_empty() {
+                killcam.platform.video_seek_ms(0)
+                s.video_pos_ms = 0
+            }
+        }
+        .SeekEnd => {
+            if !s.video_loaded_path.is_empty() {
+                let target = if s.video_duration_ms > 200 { (s.video_duration_ms - 200).to_u64() } else { 0u64 }
+                killcam.platform.video_seek_ms(target)
+                s.video_pos_ms = target.to_i64()
+            }
+        }
     }
 }
 
@@ -428,6 +487,27 @@ fn draw_clip_detail(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipVie
         v.text("heading", clip.title.clone(), ui.StyleId.none())
         let info = "${clip.width}x${clip.height}  ${std.text.fmt_f64_fixed(clip.duration, 2)}s  ${clip.active_file}"
         v.label(info)
+        if !s.video_error.is_empty() {
+            v.label("Video: ${s.video_error}")
+        }
+        if s.video_image is .Some(img) {
+            v.image("video_frame", ui.Size { w: 480.0, h: 270.0 }, img)
+            v.row("video_controls", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                let play_label = if s.video_playing { "Pause" } else { "Play" }
+                v.button("play_btn", play_label, Msg.TogglePlay)
+                v.button("back_btn", "-5s", Msg.SeekBack)
+                v.button("fwd_btn", "+5s", Msg.SeekForward)
+                v.button("start_btn", "Start", Msg.SeekStart)
+                v.button("end_btn", "End", Msg.SeekEnd)
+                let pos_s = s.video_pos_ms / 1000
+                let pos_m = pos_s / 60
+                let pos_r = pos_s - pos_m * 60
+                let dur_s = s.video_duration_ms / 1000
+                let dur_m = dur_s / 60
+                let dur_r = dur_s - dur_m * 60
+                v.label("${pos_m}:${pos_r} / ${dur_m}:${dur_r}")
+            }
+        }
         ui.kit.divider_h(mut v, "d1", .Dark)
         v.row("edit", row) { mut v =>
             v.field("title_f", "Title", s.title, ui.FieldSpec { w: .Fill }, |move x| Msg.Title(move x))
@@ -615,7 +695,66 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net } {
+fn step_video(mut s: AppState, mut sh: ui.Window) needs { ui.WindowHost, killcam.platform.Video, std.sys.Env } {
+    let active = ""
+    match selected_clip(s) {
+        .Some(clip) => active = clip.active_path.clone()
+        .None => ()
+    }
+    if active != s.video_loaded_path {
+        if !s.video_loaded_path.is_empty() {
+            killcam.platform.video_close()
+        }
+        s.video_loaded_path = active.clone()
+        s.video_playing = false
+        s.video_pos_ms = 0
+        s.video_duration_ms = 0
+        s.video_error = ""
+        if !active.is_empty() {
+            if killcam.platform.video_open(active.clone()) {
+                let dur = killcam.platform.video_duration_ms()
+                if dur > 0 { s.video_duration_ms = dur }
+            } else {
+                s.video_error = "could not open ${active}"
+                s.video_loaded_path = ""
+            }
+        }
+    }
+    if s.video_loaded_path.is_empty() {
+        return
+    }
+    let n = killcam.platform.video_poll_frame(mut s.video_frame)
+    let got: i64 = n
+    if n == -1 {
+        let need = killcam.platform.video_frame_size()
+        if need > 0 {
+            s.video_frame = Vec.filled(need, 0u8)
+            got = killcam.platform.video_poll_frame(mut s.video_frame)
+        }
+    }
+    if got > 0 {
+        let w = killcam.platform.video_frame_width()
+        let h = killcam.platform.video_frame_height()
+        if w > 0 && h > 0 {
+            let len = got.to_u64()
+            let pixels = s.video_frame[0..len]
+            match s.video_image {
+                .Some(img) => {
+                    let id = sh.replace_image(img, pixels, w, h)
+                    s.video_image = .Some(id)
+                }
+                .None => {
+                    let id = sh.upload_image(pixels, w, h)
+                    s.video_image = .Some(id)
+                }
+            }
+            s.video_w = w
+            s.video_h = h
+        }
+    }
+}
+
+fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net, killcam.platform.Video } {
     let s = AppState {}
     refresh_clips(mut s)
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
@@ -628,6 +767,7 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net 
         r.sh.clear()
         r.sh.window(ui.app.MAIN, "Killcam", 1180.0, 760.0)
         r.sh.every("poll", std.time.millis(500), Msg.Poll)
+        r.sh.every("video", std.time.millis(33), Msg.VideoTick)
         r.reconcile_windows()
         if !opened {
             if !r.is_open(ui.app.MAIN) { clean = true; return 2u8 }
@@ -652,6 +792,7 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net 
                     let leased = r.take_slot(slot)
                     if move leased is .Some(lw) {
                         defer r.restore_slot(slot, move lw)
+                        step_video(mut s, mut lw.sh)
                         draw_ui(s, mut lw.session.scene.draft)
                     }
                     pump = r.after_draw()
@@ -672,7 +813,7 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net 
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.Host } {
+    provide { ui.WindowHost, std.sys.Host, killcam.platform.Video } {
         run_ui()
     }
 }
