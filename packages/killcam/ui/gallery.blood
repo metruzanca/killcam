@@ -1,44 +1,47 @@
 namespace killcam.gui
 
-fn draw_clip_card(mut v: ui.View<Msg>, ix: u64, clip: killcam.core.ClipView, s: AppState, t: ui.Theme) {
+fn draw_clip_card(mut v: ui.View<Msg>, ix: u64, card_w: f32, clip: killcam.core.ClipView, s: AppState, p: Palette) {
+    let thumb_w = card_w - 24.0
+    let thumb_h = thumb_w * 9.0 / 16.0
     let card_st = v.style(ui.Style {
-        bg: .Some(t.surface)
+        bg: .Some(p.surface)
         border_w: 1.0
-        border: .Some(t.border)
-        radius: 12.0
+        border: .Some(p.border)
+        radius: RADIUS_MD
         pad: ui.Insets.all(12.0)
+        clip_children: true
     })
-    let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let meta_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let thumb_st = v.style(ui.Style { radius: 8.0, clip_children: true, bg: .Some(t.border) })
-    let ph_st = v.style(ui.Style { bg: .Some(t.border), radius: 8.0 })
+    let title_st = card_title_style(mut v, p)
+    let meta_st = meta_style(mut v, p)
+    let thumb_st = v.style(ui.Style { radius: 8.0, clip_children: true, bg: .Some(p.border) })
+    let ph_st = v.style(ui.Style { bg: .Some(p.border), radius: 8.0 })
     let img_id: Option<ui.ImageId> = match s.thumbs.get_view(clip.id.clone()) {
         .Some(entry) => .Some(entry.image)
         .None => .None
     }
-    v.col_ix(ix, ui.Box { w: .Fixed(340.0), gap: 8.0, style: card_st }) { mut v =>
-        v.col("hit", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+    v.col_ix(ix, ui.Box { w: .Fixed { pt: card_w }, gap: SPACE_SM, style: card_st }) { mut v =>
+        v.col("hit", ui.Box { w: .Fill, gap: SPACE_XS }) { mut v =>
             v.on_click(Msg.OpenClip(clip.id.clone()))
             if img_id is .Some(img) {
-                v.image_styled("thumb", ui.Size { w: 316.0, h: 177.75 }, img, thumb_st)
+                v.image_styled("thumb", ui.Size { w: thumb_w, h: thumb_h }, img, thumb_st)
             } else {
-                v.stack("thumb_ph", ui.Box { w: .Fixed(316.0), h: .Fixed(177.75) }) { mut v =>
+                v.stack("thumb_ph", ui.Box { w: .Fixed { pt: thumb_w }, h: .Fixed { pt: thumb_h } }) { mut v =>
                     v.rect("bg", ui.Box { w: .Fill, h: .Fill, style: ph_st })
                     v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
                         v.text("label", "No thumbnail", meta_st)
                     }
                 }
             }
-            v.text("title", clip.title.clone(), title_st)
+            v.text_box("title", clip.title.clone(), .Fill, .Hug, title_st)
             let game = if clip.game.is_empty() { clip.id.clone() } else { clip.game.clone() }
-            v.text("meta", "${game}  ${format_clip_date(clip.created_at.clone())}", meta_st)
+            v.text_box("meta", "${game}  ${format_clip_date(clip.created_at.clone())}", .Fill, .Hug, meta_st)
             if clip.tags.len() > 0 {
                 let tag_text = ""
                 for tag in clip.tags {
                     if !tag_text.is_empty() { tag_text.push("  ") }
                     tag_text.push("#${tag}")
                 }
-                v.text("tags", tag_text, meta_st)
+                v.text_box("tags", tag_text, .Fill, .Hug, meta_st)
             }
         }
         v.row("actions", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
@@ -49,32 +52,78 @@ fn draw_clip_card(mut v: ui.View<Msg>, ix: u64, clip: killcam.core.ClipView, s: 
                 v.text("not_shared", "Not shared", meta_st)
             }
             v.space()
-            if s.card_confirm_delete == clip.id {
-                small_danger_button(mut v, "confirm_del", "Delete", Msg.ConfirmCardDelete(clip.id.clone()), false)
-                small_ghost_button(mut v, "cancel_del", "Cancel", Msg.CancelCardDelete, false)
-            } else {
-                trash_icon_button(mut v, "del", clip.id.clone(), t)
-            }
+            trash_icon_button(mut v, "del", clip.id.clone(), p)
         }
     }
 }
 
-fn draw_gallery(s: AppState, mut v: ui.View<Msg>, t: ui.Theme) {
-    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
+fn draw_gallery_items(mut v: ui.View<Msg>, card_w: f32, s: AppState, p: Palette) {
+    let ix: u64 = 0
+    for clip in s.clips {
+        draw_clip_card(mut v, ix, card_w, clip.clone(), s, p)
+        ix += 1
+    }
+}
+
+fn draw_gallery(s: AppState, mut v: ui.View<Msg>, p: Palette) {
     if s.clips.len() == 0 {
-        v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
-            v.text("empty_title", "No clips yet", ui.StyleId.none())
-            v.text("empty_hint", "Press F9 or click Save clip while a game is running.", muted_st)
+        let title_st = title_style(mut v, p)
+        let muted_st = muted_style(mut v, p)
+        let label_st = label_style(mut v, p)
+        v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: SPACE_MD }) { mut v =>
+            v.text("empty_title", "No clips yet", title_st)
+            v.text_box("empty_hint", "Press F9 or click Save clip while a game is running.", .Hug, .Hug, muted_st)
+            v.row("empty_keys", ui.Box { gap: 6.0, align: .Center }, |mut v| {
+                ui.kit.kbd(mut v, "f9", "F9", .Dark)
+                v.text("empty_key_hint", "saves the last 30 seconds", label_st)
+            })
         }
         return
     }
+    let vw = v.width()
+    let content_w = std.f32.max(vw - 28.0, 0.0)
+    let cols: u64 = if content_w >= 1300.0 {
+        4
+    } else if content_w >= 860.0 {
+        3
+    } else if content_w >= 560.0 {
+        2
+    } else {
+        1
+    }
+    let gaps = (cols - 1u64).to_f32() * 16.0
+    let card_w = std.f32.max((content_w - gaps) / cols.to_f32(), 240.0)
     v.scroll("gallery_scroll", ui.Box { w: .Fill, h: .Fill }, |mut v| {
-        v.grid("gallery_grid", ui.Box { w: .Fill, gap: 16.0 }, [ui.GridTrack.Fixed { pt: 340.0 }, ui.GridTrack.Fixed { pt: 340.0 }, ui.GridTrack.Fixed { pt: 340.0 }], |mut v| {
-            let ix: u64 = 0
-            for clip in s.clips {
-                draw_clip_card(mut v, ix, clip.clone(), s, t)
-                ix += 1
-            }
-        })
+        if cols == 4u64 {
+            v.grid("gallery_grid", ui.Box { w: .Fill, gap: 16.0 }, [
+                ui.GridTrack.Fixed { pt: card_w },
+                ui.GridTrack.Fixed { pt: card_w },
+                ui.GridTrack.Fixed { pt: card_w },
+                ui.GridTrack.Fixed { pt: card_w },
+            ], |mut v| {
+                draw_gallery_items(mut v, card_w, s, p)
+            })
+        } else if cols == 3u64 {
+            v.grid("gallery_grid", ui.Box { w: .Fill, gap: 16.0 }, [
+                ui.GridTrack.Fixed { pt: card_w },
+                ui.GridTrack.Fixed { pt: card_w },
+                ui.GridTrack.Fixed { pt: card_w },
+            ], |mut v| {
+                draw_gallery_items(mut v, card_w, s, p)
+            })
+        } else if cols == 2u64 {
+            v.grid("gallery_grid", ui.Box { w: .Fill, gap: 16.0 }, [
+                ui.GridTrack.Fixed { pt: card_w },
+                ui.GridTrack.Fixed { pt: card_w },
+            ], |mut v| {
+                draw_gallery_items(mut v, card_w, s, p)
+            })
+        } else {
+            v.grid("gallery_grid", ui.Box { w: .Fill, gap: 16.0 }, [
+                ui.GridTrack.Fixed { pt: card_w },
+            ], |mut v| {
+                draw_gallery_items(mut v, card_w, s, p)
+            })
+        }
     })
 }

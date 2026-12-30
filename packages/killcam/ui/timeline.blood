@@ -112,27 +112,27 @@ fn handle_timeline_up(mut s: AppState) needs { killcam.platform.Video } {
     }
 }
 
-fn draw_timeline(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, width: f32) {
+fn draw_timeline(s: AppState, mut v: ui.View<Msg>, p: Palette, width: f32) {
     let dur = modal_duration(s)
-    let track_st = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0 })
+    let track_st = v.style(ui.Style { bg: .Some(p.surface_raised), radius: RADIUS_MD })
     v.canvas_styled("timeline_canvas", ui.Size { w: width, h: TIMELINE_HEIGHT }, track_st, |mut c, _| {
         let cy = TIMELINE_HEIGHT * 0.5
         let x0 = TIMELINE_INSET
         let x1 = width - TIMELINE_INSET
-        let track = ui.canvas.StrokeStyle { width: 6.0, ink: t.border, caps: ui.CAP_ROUND }
+        let track = ui.canvas.StrokeStyle { width: 6.0, ink: p.border_strong, caps: ui.CAP_ROUND }
         c.line(ui.canvas.Pt.new(x0, cy), ui.canvas.Pt.new(x1, cy), track)
         if dur > 0.0 {
             let sx = x0 + ((s.trim_start_sec / dur).to_f32() * (x1 - x0))
             let ex = x0 + ((s.trim_end_sec / dur).to_f32() * (x1 - x0))
             let px = x0 + ((s.video_pos_ms.to_f64() / 1000.0 / dur).to_f32() * (x1 - x0))
-            let sel = ui.canvas.StrokeStyle { width: 8.0, ink: t.accent, caps: ui.CAP_ROUND }
+            let sel = ui.canvas.StrokeStyle { width: 8.0, ink: p.accent, caps: ui.CAP_ROUND }
             if ex > sx {
                 c.line(ui.canvas.Pt.new(sx, cy), ui.canvas.Pt.new(ex, cy), sel)
             }
-            let play = ui.canvas.StrokeStyle { width: 2.0, ink: t.text, caps: ui.CAP_ROUND }
+            let play = ui.canvas.StrokeStyle { width: 2.0, ink: p.text, caps: ui.CAP_ROUND }
             let pxc = if px < x0 { x0 } else if px > x1 { x1 } else { px }
             c.line(ui.canvas.Pt.new(pxc, cy - 20.0), ui.canvas.Pt.new(pxc, cy + 20.0), play)
-            let handle = ui.canvas.StrokeStyle { width: 10.0, ink: t.text, caps: ui.CAP_ROUND }
+            let handle = ui.canvas.StrokeStyle { width: 10.0, ink: p.text, caps: ui.CAP_ROUND }
             c.line(ui.canvas.Pt.new(sx, cy - 14.0), ui.canvas.Pt.new(sx, cy + 14.0), handle)
             c.line(ui.canvas.Pt.new(ex, cy - 14.0), ui.canvas.Pt.new(ex, cy + 14.0), handle)
         }

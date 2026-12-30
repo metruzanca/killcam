@@ -3,6 +3,21 @@ namespace killcam.gui
 @derive(Copy, Eq)
 enum Page { Clips, Settings }
 
+enum Confirm {
+    None
+    StopRecording
+    DeleteClip
+    DeleteCard(str)
+}
+
+fn page_at(ix: u64) -> Page {
+    if ix == 1u64 { .Settings } else { .Clips }
+}
+
+fn page_index(page: Page) -> u64 {
+    if page == .Settings { 1u64 } else { 0u64 }
+}
+
 // Field identifiers used by Msg.SetText.
 pub const FIELD_TITLE: u64 = 0u64
 pub const FIELD_GAME: u64 = 1u64
@@ -29,7 +44,7 @@ pub const FIELD_S3_SECRET: u64 = 28u64
 
 enum Msg {
     Poll
-    Page(u64)
+    Page(Page)
     SaveClip
     AskStopRecording
     CancelStopRecording
@@ -83,7 +98,7 @@ struct ThumbEntry {
 }
 
 struct AppState {
-    page: u64 = 0
+    page: Page = .Clips
     status: killcam.rpc.Status = killcam.rpc.Status {}
     clips: Vec<killcam.core.ClipView> = []
     message: str = ""
@@ -93,7 +108,7 @@ struct AppState {
     close_window: bool = false
     present_pending: bool = false
     present_token: str = ""
-    recording_confirm: bool = false
+    confirm: Confirm = .None
     daemon_up: bool = false
     daemon_lost: bool = false
     last_seen_clip_id: str = ""
@@ -111,8 +126,6 @@ struct AppState {
     trim_drag_offset: f32 = 0.0
     share_preset: u64 = 0
     share_select_open: bool = false
-    modal_confirm_delete: bool = false
-    card_confirm_delete: str = ""
 
     // Video
     video_loaded_path: str = ""
@@ -131,6 +144,7 @@ struct AppState {
 
     // Settings
     settings_loaded: bool = false
+    settings_dirty: bool = false
     base_cfg: killcam.core.Config = killcam.core.Config {}
     fps: str = "60"
     buffer_secs: str = "120"
@@ -290,6 +304,36 @@ fn trim_is_valid(s: AppState) -> bool {
     start >= 0.0 && end <= dur && end - start >= killcam.core.MIN_TRIM_SECONDS
 }
 
+fn clear_modal_delete_confirm(mut s: AppState) {
+    match s.confirm {
+        .DeleteClip => s.confirm = .None
+        _ => ()
+    }
+}
+
+fn confirm_is_card(s: AppState, id: str) -> bool {
+    match s.confirm {
+        .DeleteCard(current) => current == id
+        _ => false
+    }
+}
+
+fn confirm_card_id(s: AppState) -> str {
+    match s.confirm {
+        .DeleteCard(id) => id.clone()
+        _ => ""
+    }
+}
+
+fn confirm_tag(s: AppState) -> u8 {
+    match s.confirm {
+        .None => 0u8
+        .StopRecording => 1u8
+        .DeleteClip => 2u8
+        .DeleteCard(_) => 3u8
+    }
+}
+
 fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
     let was_up = s.daemon_up
     let status_req = killcam.rpc.request("status")
@@ -341,7 +385,7 @@ fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net
                     s.clips = v
                     if !s.modal_id.is_empty() && modal_clip(s) is .None {
                         s.modal_id = ""
-                        s.modal_confirm_delete = false
+                        clear_modal_delete_confirm(mut s)
                     }
                 }
             } else {
@@ -448,7 +492,7 @@ fn open_modal(mut s: AppState, id: str) {
             s.trim_drag_offset = 0.0
             s.share_preset = 0
             s.share_select_open = false
-            s.modal_confirm_delete = false
+            s.confirm = .None
             s.video_error = ""
             s.mute_mic = clip_has_muted(clip.clone(), "Mic")
             s.mute_game = clip_has_muted(clip.clone(), "Game")
@@ -460,6 +504,7 @@ fn open_modal(mut s: AppState, id: str) {
 
 fn apply_settings_view(mut s: AppState, move view: killcam.rpc.SettingsView) {
     s.settings_loaded = true
+    s.settings_dirty = false
     s.base_cfg = view.config.clone()
     s.fps = "${view.config.recording.fps}"
     s.buffer_secs = "${view.config.recording.buffer_seconds}"
@@ -573,6 +618,9 @@ fn handle_set_text(mut s: AppState, id: u64, move value: str) {
         FIELD_S3_SECRET => s.s3_secret = value
         _ => ()
     }
+    if id >= FIELD_FPS && id <= FIELD_S3_SECRET {
+        s.settings_dirty = true
+    }
 }
 
 fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix, std.sys.Net, killcam.platform.Video } {
@@ -580,7 +628,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .Poll => refresh_clips(mut s)
         .Page(p) => {
             s.page = p
-            if p == 1 && !s.settings_loaded {
+            if p == .Settings && !s.settings_loaded {
                 load_settings(mut s)
             }
         }
@@ -597,10 +645,10 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             }
             refresh_clips(mut s)
         }
-        .AskStopRecording => s.recording_confirm = true
-        .CancelStopRecording => s.recording_confirm = false
+        .AskStopRecording => s.confirm = .StopRecording
+        .CancelStopRecording => s.confirm = .None
         .ConfirmStopRecording => {
-            s.recording_confirm = false
+            s.confirm = .None
             match killcam.rpc.call(killcam.rpc.request("stop_recording")) {
                 .Ok(resp) => if !resp.ok { set_error(mut s, resp.error) } else { set_message(mut s, "") }
                 .Err(err) => set_error(mut s, err)
@@ -615,7 +663,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .OpenClip(id) => open_modal(mut s, id)
         .CloseModal => {
             s.modal_id = ""
-            s.modal_confirm_delete = false
+            clear_modal_delete_confirm(mut s)
             s.share_select_open = false
             s.trim_drag_mode = 0
             set_message(mut s, "")
@@ -624,17 +672,16 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .CopyLink(url) => {
             s.clipboard_pending = .Some(url)
         }
-        .AskCardDelete(id) => s.card_confirm_delete = id
-        .CancelCardDelete => s.card_confirm_delete = ""
+        .AskCardDelete(id) => s.confirm = .DeleteCard(id)
+        .CancelCardDelete => s.confirm = .None
         .ConfirmCardDelete(id) => {
-            if s.card_confirm_delete == id {
-                s.card_confirm_delete = ""
+            if confirm_is_card(s, id.clone()) {
+                s.confirm = .None
             }
             let req = killcam.rpc.RpcRequest { method: "delete_clip".clone(), id_arg: id.clone() }
             simple_rpc(mut s, req, "Clip deleted")
             if s.modal_id == id {
                 s.modal_id = ""
-                s.modal_confirm_delete = false
                 s.share_select_open = false
             }
             refresh_clips(mut s)
@@ -710,13 +757,13 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             let req = killcam.rpc.RpcRequest { method: "reveal_clip".clone(), id_arg: s.modal_id.clone() }
             simple_rpc(mut s, req, "Opened clip folder")
         }
-        .AskDelete => s.modal_confirm_delete = true
-        .CancelDelete => s.modal_confirm_delete = false
+        .AskDelete => s.confirm = .DeleteClip
+        .CancelDelete => s.confirm = .None
         .ConfirmDelete => {
+            s.confirm = .None
             let req = killcam.rpc.RpcRequest { method: "delete_clip".clone(), id_arg: s.modal_id.clone() }
             simple_rpc(mut s, req, "Clip deleted")
             s.modal_id = ""
-            s.modal_confirm_delete = false
             s.share_select_open = false
             refresh_clips(mut s)
         }
@@ -732,12 +779,30 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
                 .Err(err) => set_error(mut s, err)
             }
         }
-        .ToggleMic => s.base_cfg.audio.mic_enabled = !s.base_cfg.audio.mic_enabled
-        .ToggleGame => s.base_cfg.audio.game_enabled = !s.base_cfg.audio.game_enabled
-        .ToggleDiscord => s.base_cfg.audio.discord_enabled = !s.base_cfg.audio.discord_enabled
-        .ToggleSound => s.base_cfg.sound.enabled = !s.base_cfg.sound.enabled
-        .ToggleAutostart => s.base_cfg.autostart = !s.base_cfg.autostart
-        .TogglePathStyle => s.base_cfg.share.s3.path_style = !s.base_cfg.share.s3.path_style
+        .ToggleMic => {
+            s.base_cfg.audio.mic_enabled = !s.base_cfg.audio.mic_enabled
+            s.settings_dirty = true
+        }
+        .ToggleGame => {
+            s.base_cfg.audio.game_enabled = !s.base_cfg.audio.game_enabled
+            s.settings_dirty = true
+        }
+        .ToggleDiscord => {
+            s.base_cfg.audio.discord_enabled = !s.base_cfg.audio.discord_enabled
+            s.settings_dirty = true
+        }
+        .ToggleSound => {
+            s.base_cfg.sound.enabled = !s.base_cfg.sound.enabled
+            s.settings_dirty = true
+        }
+        .ToggleAutostart => {
+            s.base_cfg.autostart = !s.base_cfg.autostart
+            s.settings_dirty = true
+        }
+        .TogglePathStyle => {
+            s.base_cfg.share.s3.path_style = !s.base_cfg.share.s3.path_style
+            s.settings_dirty = true
+        }
         .VideoTick => {
             s.ui_tick += 1
             if !s.video_loaded_path.is_empty() {

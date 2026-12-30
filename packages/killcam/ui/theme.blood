@@ -1,0 +1,168 @@
+namespace killcam.gui
+
+pub const SPACE_XS: f32 = 4.0
+pub const SPACE_SM: f32 = 8.0
+pub const SPACE_MD: f32 = 12.0
+pub const SPACE_LG: f32 = 16.0
+pub const SPACE_XL: f32 = 24.0
+
+pub const RADIUS_SM: f32 = 6.0
+pub const RADIUS_MD: f32 = 10.0
+pub const RADIUS_LG: f32 = 14.0
+
+pub struct Palette {
+    bg: ui.Color
+    surface: ui.Color
+    surface_raised: ui.Color
+    surface_hover: ui.Color
+    border: ui.Color
+    border_strong: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    subtle: ui.Color
+    accent: ui.Color
+    accent_soft: ui.Color
+    accent_text: ui.Color
+    danger: ui.Color
+    danger_soft: ui.Color
+    success: ui.Color
+    success_soft: ui.Color
+    warning: ui.Color
+    warning_soft: ui.Color
+    info: ui.Color
+    scrim: ui.Color
+    hover: ui.Color
+    pressed: ui.Color
+    white: ui.Color
+}
+
+/// Dark media-tool tokens. Raw color values live here only.
+pub fn palette() -> Palette {
+    let white = ui.Color.from_rgb(0xffffffffu32, 1.0)
+    Palette {
+        bg: ui.Color.from_rgb(0x111113u32, 1.0)
+        surface: ui.Color.from_rgb(0x18181bu32, 1.0)
+        surface_raised: ui.Color.from_rgb(0x1e1f23u32, 1.0)
+        surface_hover: ui.Color.from_rgb(0x232429u32, 1.0)
+        border: ui.Color.from_rgb(0x27272au32, 1.0)
+        border_strong: ui.Color.from_rgb(0x3a3b42u32, 1.0)
+        text: ui.Color.from_rgb(0xf4f4f5u32, 1.0)
+        muted: ui.Color.from_rgb(0xa1a1aau32, 1.0)
+        subtle: ui.Color.from_rgb(0x71717au32, 1.0)
+        accent: ui.Color.from_rgb(0xdc2626u32, 1.0)
+        accent_soft: ui.Color.from_rgb(0xdc2626u32, 0.16)
+        accent_text: ui.Color.from_rgb(0xfca5a5u32, 1.0)
+        danger: ui.Color.from_rgb(0xfb9890u32, 1.0)
+        danger_soft: ui.Color.from_rgb(0xfb9890u32, 0.14)
+        success: ui.Color.from_rgb(0x7ccd8eu32, 1.0)
+        success_soft: ui.Color.from_rgb(0x7ccd8eu32, 0.14)
+        warning: ui.Color.from_rgb(0xe0ae57u32, 1.0)
+        warning_soft: ui.Color.from_rgb(0xe0ae57u32, 0.14)
+        info: ui.Color.from_rgb(0x93baedu32, 1.0)
+        scrim: ui.Color.srgb(0u8, 0u8, 0u8, 0.68)
+        hover: ui.Color.from_rgb(0xf4f4f5u32, 0.07)
+        pressed: ui.Color.from_rgb(0xf4f4f5u32, 0.13)
+        white
+    }
+}
+
+pub fn text_style<Msg>(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+}
+
+pub fn heading_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    text_style(mut v, 20.0, ui.FACE_SEMIBOLD, p.text)
+}
+
+pub fn title_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    text_style(mut v, 16.0, ui.FACE_SEMIBOLD, p.text)
+}
+
+pub fn section_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    text_style(mut v, 14.0, ui.FACE_SEMIBOLD, p.text)
+}
+
+pub fn card_title_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    text_style(mut v, 13.5, ui.FACE_SEMIBOLD, p.text)
+}
+
+pub fn body_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    text_style(mut v, 12.5, ui.FACE_REGULAR, p.text)
+}
+
+pub fn muted_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    text_style(mut v, 12.0, ui.FACE_REGULAR, p.muted)
+}
+
+pub fn meta_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    text_style(mut v, 11.5, ui.FACE_REGULAR, p.muted)
+}
+
+pub fn label_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    text_style(mut v, 11.0, ui.FACE_MEDIUM, p.muted)
+}
+
+pub fn time_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    let font = ui.Font.aligned(12.0, ui.FACE_TABULAR_MONO, .Left)
+    v.style(ui.Style { font, color: .Some(p.text) })
+}
+
+pub fn time_small_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    let font = ui.Font.aligned(11.5, ui.FACE_TABULAR_MONO, .Left)
+    v.style(ui.Style { font, color: .Some(p.muted) })
+}
+
+pub fn error_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    text_style(mut v, 12.0, ui.FACE_REGULAR, p.danger)
+}
+
+pub fn success_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    text_style(mut v, 12.0, ui.FACE_REGULAR, p.success)
+}
+
+pub fn card_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.surface)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: RADIUS_MD
+        clip_children: true
+    })
+}
+
+pub fn panel_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.surface)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: RADIUS_LG
+        clip_children: true
+    })
+}
+
+pub fn inset_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(p.bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: RADIUS_SM
+        clip_children: true
+    })
+}
+
+pub fn banner_style<Msg>(mut v: ui.View<Msg>, p: Palette, error: bool) -> ui.StyleId {
+    let fill = if error { p.danger_soft } else { p.success_soft }
+    let edge = if error { p.danger.with_alpha(0.35) } else { p.success.with_alpha(0.35) }
+    v.style(ui.Style {
+        bg: .Some(fill)
+        border_w: 1.0
+        border: .Some(edge)
+        radius: RADIUS_SM
+        pad: ui.Insets.xy(10.0, 6.0)
+        clip_children: true
+    })
+}
+
+pub fn divider_style<Msg>(mut v: ui.View<Msg>, p: Palette) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(p.border) })
+}

@@ -2,7 +2,7 @@ namespace killcam.gui
 
 const MODAL_MARGIN: f32 = 16.0
 const MODAL_PAD: f32 = 16.0
-const MODAL_HEADER_H: f32 = 32.0
+const MODAL_HEADER_H: f32 = 44.0
 const MODAL_GAP: f32 = 10.0
 const MODAL_CONTROLS_H: f32 = 54.0
 const MODAL_TRIM_ROW_H: f32 = 28.0
@@ -11,7 +11,7 @@ const MODAL_COLUMN_GAP: f32 = 12.0
 const SIDEBAR_MIN_W: f32 = 320.0
 const SIDEBAR_MAX_W: f32 = 420.0
 const SIDEBAR_PAD: f32 = 12.0
-const SIDEBAR_GAP: f32 = 6.0
+const SIDEBAR_GAP: f32 = 8.0
 
 fn modal_clamp(v: f32, lo: f32, hi: f32) -> f32 {
     if v < lo { lo } else if v > hi { hi } else { v }
@@ -25,53 +25,81 @@ fn truncate_text(text: str, max_bytes: u64) -> str {
     "${text[0..cut]}..."
 }
 
-fn draw_modal_share(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: ui.Theme, heading_st: ui.StyleId, label_st: ui.StyleId, muted_st: ui.StyleId) {
+fn draw_modal_share(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: Palette, heading_st: ui.StyleId) {
+    let label_st = label_style(mut v, p)
+    let muted_st = muted_style(mut v, p)
+    let error_st = error_style(mut v, p)
+    let form_st = v.style(ui.Style {
+        bg: .Some(p.bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: RADIUS_SM
+        pad: ui.Insets.all(10.0)
+        clip_children: true
+    })
     v.text("share_h", "Share & upload", heading_st)
     if existing_share(clip) is .Some(rec) {
         if !rec.error.is_empty() {
-            v.text_box("share_err", "Error: ${rec.error}", .Fill, .Hug, muted_st)
+            v.text_box("share_err", "Error: ${rec.error}", .Fill, .Hug, error_st)
         } else if rec.status == "queued" {
-            v.text("share_status", "Waiting to upload...", muted_st)
+            v.row("share_status", ui.Box { gap: 6.0, align: .Center }, |mut v| {
+                ui.kit.badge(mut v, "state", "Queued", .Warn, .Dark)
+                v.text("hint", "Waiting for upload worker", muted_st)
+            })
         } else if rec.status == "encoding" {
-            v.text("share_status", "Encoding upload copy...", muted_st)
+            v.row("share_status", ui.Box { gap: 6.0, align: .Center }, |mut v| {
+                ui.kit.badge(mut v, "state", "Encoding", .Accent, .Dark)
+                v.text("hint", "Preparing upload copy", muted_st)
+            })
         } else if rec.status == "uploading" {
-            v.text("share_status", "Uploading...", muted_st)
+            v.row("share_status", ui.Box { gap: 6.0, align: .Center }, |mut v| {
+                ui.kit.badge(mut v, "state", "Uploading", .Accent, .Dark)
+            })
         }
         if !rec.url.is_empty() {
             let url_st = v.style(ui.Style {
-                bg: .Some(t.bg)
+                bg: .Some(p.bg)
                 border_w: 1.0
-                border: .Some(t.border)
-                radius: 6.0
+                border: .Some(p.border)
+                radius: RADIUS_SM
                 pad: ui.Insets.xy(8.0, 6.0)
+                clip_children: true
             })
             v.col("url_preview", ui.Box { w: .Fill, h: .Hug, style: url_st }, |mut v| {
                 v.text_box("url_text", rec.url.clone(), .Fill, .Hug, muted_st)
             })
             primary_button_fill(mut v, "copy_modal", "Copy link", Msg.CopyLink(rec.url.clone()), false)
         } else if rec.status == "done" {
-            v.text("share_done", "Uploaded", muted_st)
+            v.row("share_done", ui.Box { gap: 6.0, align: .Center }, |mut v| {
+                ui.kit.badge(mut v, "state", "Uploaded", .Ok, .Dark)
+            })
         }
         small_danger_button_fill(mut v, "delete_share", "Delete upload", Msg.DeleteShare(rec.preset.clone()), false)
         return
     }
-    v.col("share_form", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }, |mut v| {
+    v.col("share_form", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: form_st }, |mut v| {
         v.text("quality_label", "Quality", label_st)
         ui.kit.select(mut v, "presets", "Select quality", ["1080p", "720p", "Original"], .Some(s.share_preset), s.share_select_open, .Dark, Msg.ToggleShareSelect, |ix| Msg.SharePreset(ix))
         primary_button_fill(mut v, "upload", "Upload", Msg.ShareClip, false)
     })
 }
 
-fn draw_modal_versions(clip: killcam.core.ClipView, mut v: ui.View<Msg>, heading_st: ui.StyleId, muted_st: ui.StyleId) {
+fn draw_modal_versions(clip: killcam.core.ClipView, mut v: ui.View<Msg>, heading_st: ui.StyleId, p: Palette) {
+    let muted_st = muted_style(mut v, p)
+    let label_st = label_style(mut v, p)
     v.text("versions_h", "Versions", heading_st)
     let vi: u64 = 0
     for ver in clip.versions {
         let is_active = ver.file == clip.active_file
-        v.row_ix(vi, ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-            v.col("v_info", ui.Box { w: .Fill, gap: 0.0 }, |mut v| {
+        v.row_ix(vi, ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.col("v_info", ui.Box { w: .Fill, gap: 2.0 }, |mut v| {
                 v.text_box("v_file", truncate_text(ver.file.clone(), 30), .Fill, .Hug, muted_st)
-                let kind_text = if is_active { "${ver.kind} (active)" } else { ver.kind.clone() }
-                v.text("v_kind", kind_text, muted_st)
+                v.row("v_meta", ui.Box { gap: 6.0, align: .Center }, |mut v| {
+                    ui.kit.badge(mut v, "kind", ver.kind.clone(), if is_active { .Ok } else { .Neutral }, .Dark)
+                    if is_active {
+                        v.text("v_active", "Active", label_st)
+                    }
+                })
             })
             if !is_active {
                 small_secondary_button(mut v, "restore", "Restore", Msg.Restore(ver.file.clone()), false)
@@ -81,42 +109,45 @@ fn draw_modal_versions(clip: killcam.core.ClipView, mut v: ui.View<Msg>, heading
     }
 }
 
-fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: ui.Theme) {
+fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: Palette) {
     let vw = v.width()
     let vh = v.height()
     let panel_h = std.f32.max(vh - MODAL_MARGIN * 2.0, 360.0)
     let panel_inner_h = panel_h - MODAL_PAD * 2.0
     let body_h = std.f32.max(panel_inner_h - MODAL_HEADER_H - MODAL_GAP, 200.0)
     let sidebar_w = modal_clamp(vw * 0.30, SIDEBAR_MIN_W, SIDEBAR_MAX_W)
-    let sidebar_inner_w = sidebar_w - SIDEBAR_PAD * 2.0
     let left_avail_w = std.f32.max(vw - MODAL_MARGIN * 2.0 - MODAL_PAD * 2.0 - MODAL_COLUMN_GAP - sidebar_w, 280.0)
     let max_video_h = std.f32.max(body_h - MODAL_VIDEO_GAP * 2.0 - MODAL_CONTROLS_H - MODAL_TRIM_ROW_H, 157.5)
     let video_w = std.f32.min(left_avail_w, max_video_h * 16.0 / 9.0)
     let video_h = video_w * 9.0 / 16.0
     let panel_w = MODAL_PAD * 2.0 + video_w + MODAL_COLUMN_GAP + sidebar_w
-    let scrim = ui.Color.srgb(0u8, 0u8, 0u8, 0.62)
-    let stack_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim) })
-    let section_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let label_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let title_st = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let stack_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(p.scrim) })
     let panel_st = v.style(ui.Style {
         overlay: true
         blocks_input: true
-        bg: .Some(t.bg)
+        bg: .Some(p.surface)
         border_w: 1.0
-        border: .Some(t.border)
-        radius: 14.0
+        border: .Some(p.border)
+        radius: RADIUS_LG
         pad: ui.Insets.all(MODAL_PAD)
+        clip_children: true
     })
-    let video_st = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, clip_children: true })
+    let video_st = v.style(ui.Style { bg: .Some(p.bg), radius: RADIUS_MD, clip_children: true })
     let sidebar_st = v.style(ui.Style {
-        bg: .Some(t.surface)
+        bg: .Some(p.surface_raised)
         border_w: 1.0
-        border: .Some(t.border)
-        radius: 12.0
+        border: .Some(p.border)
+        radius: RADIUS_MD
         pad: ui.Insets.all(SIDEBAR_PAD)
+        clip_children: true
     })
+    let section_st = section_style(mut v, p)
+    let label_st = label_style(mut v, p)
+    let muted_st = muted_style(mut v, p)
+    let title_st = heading_style(mut v, p)
+    let meta_st = meta_style(mut v, p)
+    let time_st = time_style(mut v, p)
+    let time_small_st = time_small_style(mut v, p)
     v.stack("modal_overlay", ui.Box { w: .Fill, h: .Fill, style: stack_st }, |mut v| {
         v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
         v.on_click(Msg.CloseModal)
@@ -135,10 +166,11 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
                 }
                 v.row("header", ui.Box { w: .Fill, h: .Fixed(MODAL_HEADER_H), gap: 10.0, align: .Center }) { mut v =>
                     let title_text = if s.title.is_empty() { clip.id.clone() } else { s.title.clone() }
-                    v.text("title", title_text, title_st)
                     let game = if s.game.is_empty() { clip.id.clone() } else { s.game.clone() }
-                    v.text("meta", "${game}  ${format_clip_date(clip.created_at.clone())}", muted_st)
-                    v.space()
+                    v.col("title_col", ui.Box { w: .Fill, gap: 1.0, justify: .Center }, |mut v| {
+                        v.text_box("title", title_text, .Fill, .Hug, title_st)
+                        v.text_box("meta", "${game}  ${format_clip_date(clip.created_at.clone())}", .Fill, .Hug, meta_st)
+                    })
                     small_secondary_button(mut v, "prev_clip", "Previous", Msg.PrevClip, !has_prev)
                     small_secondary_button(mut v, "next_clip", "Next", Msg.NextClip, !has_next)
                     small_ghost_button(mut v, "close", "Close", Msg.CloseModal, false)
@@ -161,19 +193,19 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
                         let fixed_controls_w = 32.0 + 120.0 + 2.0 * 8.0
                         let timeline_w = std.f32.max(video_w - fixed_controls_w, 90.0)
                         v.row("controls", ui.Box { w: .Fixed(video_w), h: .Fixed(MODAL_CONTROLS_H), gap: 8.0, align: .Center }) { mut v =>
-                            play_pause_button(mut v, s.video_playing, s.video_loaded_path.is_empty(), t)
-                            draw_timeline(s, mut v, t, timeline_w)
+                            play_pause_button(mut v, s.video_playing, s.video_loaded_path.is_empty(), p)
+                            draw_timeline(s, mut v, p, timeline_w)
                             v.col("time_col", ui.Box { gap: 0.0, justify: .Center }) { mut v =>
-                                v.text("time", time_text, muted_st)
+                                v.text("time", time_text, time_st)
                             }
                         }
                         if trim_dirty {
-                            v.row("trim_actions", ui.Box { w: .Fixed(video_w), h: .Fixed(MODAL_TRIM_ROW_H), gap: 8.0, align: .Center }) { mut v =>
-                                v.text("trim_start_time", "Start ${killcam.core.format_timestamp(s.trim_start_sec)}", muted_st)
-                                v.text("trim_end_time", "End ${killcam.core.format_timestamp(s.trim_end_sec)}", muted_st)
+                            v.row("trim_actions", ui.Box { w: .Fixed(video_w), h: .Fixed(MODAL_TRIM_ROW_H), gap: 10.0, align: .Center }) { mut v =>
+                                v.text("trim_start_time", "Start ${killcam.core.format_timestamp(s.trim_start_sec)}", time_small_st)
+                                v.text("trim_end_time", "End ${killcam.core.format_timestamp(s.trim_end_sec)}", time_small_st)
                                 v.space()
                                 if !s.status.trimming_clip_id.is_empty() && s.status.trimming_clip_id == s.modal_id {
-                                    ui.kit.spinner(mut v, "trim_spinner", 14.0, t.muted)
+                                    ui.kit.spinner(mut v, "trim_spinner", 14.0, p.muted)
                                     v.text("trimming_label", "Trimming...", muted_st)
                                 } else {
                                     small_ghost_button(mut v, "reset_trim", "Reset", Msg.ResetTrim, false)
@@ -183,35 +215,31 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
                         }
                     }
                     v.col("sidebar", ui.Box { w: .Fixed(sidebar_w), h: .Fixed(body_h), gap: SIDEBAR_GAP, style: sidebar_st }) { mut v =>
-                        v.text("details_h", "Details", section_st)
-                        v.col("details_fields", ui.Box { w: .Fill, gap: SIDEBAR_GAP }) { mut v =>
-                            labeled_field(mut v, FIELD_TITLE, "f_title", "Title", s.title, .Fill, label_st, t)
-                            labeled_field(mut v, FIELD_GAME, "f_game", "Game", s.game, .Fill, label_st, t)
-                            labeled_field(mut v, FIELD_TAGS, "f_tags", "Tags (comma separated)", s.tags, .Fill, label_st, t)
-                        }
-                        small_primary_button_fill(mut v, "apply", "Apply", Msg.UpdateClip, !details_dirty(s, clip.clone()))
-                        ui.kit.divider_h(mut v, "d_share", .Dark)
-                        draw_modal_share(s, mut v, clip.clone(), t, section_st, label_st, muted_st)
-                        ui.kit.divider_h(mut v, "d_audio", .Dark)
-                        v.text("audio_h", "Mute audio", section_st)
-                        v.row("audio_mutes", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 8.0, align: .Center }, |mut v| {
-                            ui.kit.checkbox(mut v, "mute_mic", "Mic", if s.mute_mic { .Checked } else { .Unchecked }, Msg.ToggleMuteMic, .Dark)
-                            ui.kit.checkbox(mut v, "mute_game", "Game", if s.mute_game { .Checked } else { .Unchecked }, Msg.ToggleMuteGame, .Dark)
-                            ui.kit.checkbox(mut v, "mute_discord", "Discord", if s.mute_discord { .Checked } else { .Unchecked }, Msg.ToggleMuteDiscord, .Dark)
+                        v.scroll("sidebar_scroll", ui.Box { w: .Fill, h: .Fill, gap: SIDEBAR_GAP }, |mut v| {
+                            v.text("details_h", "Details", section_st)
+                            v.col("details_fields", ui.Box { w: .Fill, gap: SIDEBAR_GAP }) { mut v =>
+                                labeled_field(mut v, FIELD_TITLE, "f_title", "Title", s.title, .Fill, label_st, p)
+                                labeled_field(mut v, FIELD_GAME, "f_game", "Game", s.game, .Fill, label_st, p)
+                                labeled_field(mut v, FIELD_TAGS, "f_tags", "Tags (comma separated)", s.tags, .Fill, label_st, p)
+                            }
+                            small_primary_button_fill(mut v, "apply", "Apply", Msg.UpdateClip, !details_dirty(s, clip.clone()))
+                            ui.kit.divider_h(mut v, "d_share", .Dark)
+                            draw_modal_share(s, mut v, clip.clone(), p, section_st)
+                            ui.kit.divider_h(mut v, "d_audio", .Dark)
+                            v.text("audio_h", "Mute audio", section_st)
+                            v.grid("audio_mutes", ui.Box { w: .Fill, gap: 4.0, align: .Center }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
+                                ui.kit.checkbox(mut v, "mute_mic", "Mic", if s.mute_mic { .Checked } else { .Unchecked }, Msg.ToggleMuteMic, .Dark)
+                                ui.kit.checkbox(mut v, "mute_game", "Game", if s.mute_game { .Checked } else { .Unchecked }, Msg.ToggleMuteGame, .Dark)
+                                ui.kit.checkbox(mut v, "mute_discord", "Discord", if s.mute_discord { .Checked } else { .Unchecked }, Msg.ToggleMuteDiscord, .Dark)
+                            })
+                            ui.kit.divider_h(mut v, "d_versions", .Dark)
+                            draw_modal_versions(clip.clone(), mut v, section_st, p)
                         })
-                        ui.kit.divider_h(mut v, "d_versions", .Dark)
-                        draw_modal_versions(clip, mut v, section_st, muted_st)
-                        v.space()
-                        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
                             small_secondary_button(mut v, "reveal", "Open folder", Msg.Reveal, false)
                             v.space()
-                            if s.modal_confirm_delete {
-                                small_danger_button(mut v, "confirm_del", "Delete", Msg.ConfirmDelete, false)
-                                small_ghost_button(mut v, "cancel_del", "Cancel", Msg.CancelDelete, false)
-                            } else {
-                                small_danger_button(mut v, "delete", "Delete clip", Msg.AskDelete, false)
-                            }
-                        }
+                            small_danger_button(mut v, "delete", "Delete clip", Msg.AskDelete, false)
+                        })
                     }
                 }
             }
