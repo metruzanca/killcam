@@ -227,73 +227,287 @@ fn sanitize_filename(key: str) -> str {
     if out.is_empty() { "video.mp4" } else { out }
 }
 
-layer ProxyApp(config: Config): http.App needs { http.Client, std.sys.Clock } {
-    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
-        b.add(http.Method.Get, "/healthz", 0u32)?
-        b.add(http.Method.Get, "/*key", 1u32)?
-    }
+struct ParsedRequest {
+    method: str
+    target: str
+    range: Option<str>
+}
 
-    fn handle(mut req: http.Request) -> http.Response {
-        if http.unmatched_response(req) is .Some(answer) {
-            return answer
+fn find_header_end(bytes: [u8]) -> Option<u64> {
+    if bytes.len() < 4u64 {
+        return .None
+    }
+    let i: u64 = 0
+    while i + 3u64 < bytes.len() {
+        if bytes[i] == 13u8 && bytes[i + 1u64] == 10u8 && bytes[i + 2u64] == 13u8 && bytes[i + 3u64] == 10u8 {
+            return .Some(i)
         }
-        if req.route_id() == 0u32 {
-            return http.Response.text(200, "ok\n")
+        i += 1u64
+    }
+    .None
+}
+
+fn read_request_head(fd: std.os.Fd) -> Option<str> needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.with_capacity(8192u64)
+    loop {
+        let n = try { std.sys.Net.recv(fd, mut buf)? } catch { _ => return .None }
+        if n == 0u64 {
+            return .None
         }
-        let key: str = req.param(0u64) ?? ""
-        if validate_key(config, key.clone()) is .Err(msg) {
-            return http.Response.text(400, "$msg\n")
+        let view = buf.view_of()
+        if find_header_end(view) is .Some(end) {
+            return .Some(std.text.from_utf8_lossy(view[0..end]))
         }
-        let is_head = req.method() is .Head
-        let method_name = if is_head { "HEAD" } else { "GET" }
-        let now_secs = std.sys.Clock.wall().ns / 1000000000
-        let location = match presign_at(config, method_name, key.clone(), now_secs) {
-            .Ok(v) => v
-            .Err(_) => return http.Response.text(500, "could not sign URL\n")
+        if buf.len() > 32768u64 {
+            return .None
         }
-        let req0 = if is_head { http.ClientRequest.head(location) } else { http.ClientRequest.get(location) }
-        let req1 = if is_head {
-            req0
-        } else {
-            match req.header("Range") {
-                .Some(range) => try { req0.with_header("Range", range)? } catch { _ => return http.Response.text(400, "invalid Range header\n") }
-                .None => req0
-            }
-        }
-        let upstream_req = req1.with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: 30000, total_ms: 300000, idle_ms: 30000 }).with_max_response_bytes(config.max_bytes)
-        let resp = try { http.Client.execute(upstream_req)? } catch { _ => return http.Response.text(502, "could not reach object storage\n") }
-        if resp.status == 404u16 {
-            return http.Response.text(404, "object not found\n")
-        }
-        if !(resp.status == 200u16 || resp.status == 206u16 || resp.status == 416u16) {
-            return http.Response.text(502, "object storage request failed\n")
-        }
-        let default_ct = if std.text.lower(key.clone()).ends_with(".mp4") { "video/mp4" } else { "application/octet-stream" }
-        let content_type = resp.header("Content-Type") ?? default_ct
-        let content_length = resp.header("Content-Length") ?? "0"
-        let clen = try { std.num.parse_u64(content_length.trim())? } catch { _ => 0u64 }
-        let filename = sanitize_filename(key)
-        let disposition = "inline; filename=\"$filename\""
-        let content_range = resp.header("Content-Range")
-        let accept_ranges = resp.header("Accept-Ranges")
-        let etag = resp.header("ETag")
-        let last_modified = resp.header("Last-Modified")
-        let body = if is_head { http.Body.SizedEmpty(clen) } else { http.Body.Bytes(resp.body) }
-        let out = http.Response { status: resp.status, content_type, headers: "", body }
-        if content_range is .Some(v) { out = out.with_header("Content-Range", v) }
-        if accept_ranges is .Some(v) { out = out.with_header("Accept-Ranges", v) } else { out = out.with_header("Accept-Ranges", "bytes") }
-        if etag is .Some(v) { out = out.with_header("ETag", v) }
-        if last_modified is .Some(v) { out = out.with_header("Last-Modified", v) }
-        out = out.with_header("Content-Disposition", disposition)
-        out = out.with_header("Cache-Control", "public, max-age=300")
-        return out
-        http.Response.text(400, "invalid Range header\n")
     }
 }
 
-fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client } {
+fn parse_request_head(head: str) -> Option<ParsedRequest> {
+    if head.is_empty() {
+        return .None
+    }
+    let line_end = head.find("\r\n") ?? head.len()
+    let first = head[0..line_end].clone()
+    let parts = first.split(" ")
+    if parts.len() < 3u64 {
+        return .None
+    }
+    let method = parts[0].trim().clone()
+    let target = parts[1].trim().clone()
+    let range: Option<str> = .None
+    if line_end + 2u64 < head.len() {
+        let rest = head[line_end + 2u64..head.len()].clone()
+        for line in rest.split("\r\n") {
+            if !line.is_empty() {
+                if std.text.find_sub_in(line, 0u64, line.len(), ":") is .Some(colon) {
+                    let name = std.text.ascii_lower_str(line[0..colon].trim())
+                    if name == "range" {
+                        let value = line[colon + 1u64..].trim().clone()
+                        range = .Some(value)
+                    }
+                }
+            }
+        }
+    }
+    .Some(ParsedRequest { method, target, range })
+}
+
+fn hex_digit(b: u8) -> i32 {
+    if b >= '0' && b <= '9' { return (b - '0').to_i32() }
+    if b >= 'a' && b <= 'f' { return (b - 'a').to_i32() + 10 }
+    if b >= 'A' && b <= 'F' { return (b - 'A').to_i32() + 10 }
+    -1i32
+}
+
+fn decode_path(raw: str) -> Result<str, str> {
+    let out = ""
+    let i: u64 = 0
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == '%' {
+            if i + 2u64 >= raw.len() {
+                return .Err("invalid path encoding")
+            }
+            let hi = hex_digit(raw.byte(i + 1u64))
+            let lo = hex_digit(raw.byte(i + 2u64))
+            if hi < 0 || lo < 0 {
+                return .Err("invalid path encoding")
+            }
+            out.push_byte(((hi << 4) | lo).to_u8())
+            i += 3u64
+        } else {
+            out.push_byte(b)
+            i += 1u64
+        }
+    }
+    .Ok(out)
+}
+
+fn reason_phrase(status: u16) -> str {
+    match status {
+        200u16 => "OK"
+        206u16 => "Partial Content"
+        400u16 => "Bad Request"
+        404u16 => "Not Found"
+        405u16 => "Method Not Allowed"
+        416u16 => "Range Not Satisfiable"
+        500u16 => "Internal Server Error"
+        502u16 => "Bad Gateway"
+        _ => "Response"
+    }
+}
+
+fn send_all(fd: std.os.Fd, bytes: [u8]) -> bool needs { std.sys.Net } {
+    try { std.sys.Net.send(fd, bytes)?; true } catch { _ => false }
+}
+
+fn send_text_response(fd: std.os.Fd, method: str, status: u16, message: str, extra_headers: str) -> bool needs { std.sys.Net } {
+    let head = "HTTP/1.1 ${status} ${reason_phrase(status)}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${message.len()}\r\n${extra_headers}Connection: close\r\n\r\n"
+    if !send_all(fd, std.bytes.of_str(head)) {
+        return false
+    }
+    if method == "HEAD" || message.is_empty() {
+        return true
+    }
+    send_all(fd, std.bytes.of_str(message.clone()))
+}
+
+fn stream_upstream(fd: std.os.Fd, method: str, key: str, status: u16, headers: http.ClientHeaders, move body: http.BodyHandle) -> bool needs { http.Client, std.sys.Net } {
+    let is_head = method == "HEAD"
+    let default_ct = if std.text.lower(key.clone()).ends_with(".mp4") { "video/mp4" } else { "application/octet-stream" }
+    let content_type = headers.get("Content-Type") ?? default_ct
+    let content_length = headers.get("Content-Length") ?? "0"
+    let filename = sanitize_filename(key)
+    let head = "HTTP/1.1 ${status} ${reason_phrase(status)}\r\n"
+    head.push("Content-Type: ${content_type}\r\n")
+    head.push("Content-Length: ${content_length}\r\n")
+    if headers.get("Content-Range") is .Some(v) {
+        head.push("Content-Range: $v\r\n")
+    }
+    if headers.get("Accept-Ranges") is .Some(v) {
+        head.push("Accept-Ranges: $v\r\n")
+    } else {
+        head.push("Accept-Ranges: bytes\r\n")
+    }
+    if headers.get("ETag") is .Some(v) {
+        head.push("ETag: $v\r\n")
+    }
+    if headers.get("Last-Modified") is .Some(v) {
+        head.push("Last-Modified: $v\r\n")
+    }
+    head.push("Content-Disposition: inline; filename=\"$filename\"\r\n")
+    head.push("Cache-Control: public, max-age=300\r\n")
+    head.push("Connection: close\r\n\r\n")
+    let ok = send_all(fd, std.bytes.of_str(head))
+    if ok && !is_head {
+        loop {
+            let chunk_opt: Option<http.ClientBodyChunk> = try { Option.Some(http.Client.read_body(mut body, 65536u64)?) } catch { _ => Option.None }
+            let .Some(chunk) = chunk_opt else {
+                ok = false
+                break
+            }
+            if !chunk.data.is_empty() {
+                if !send_all(fd, chunk.data.view_of()) {
+                    ok = false
+                    break
+                }
+            }
+            if chunk.done {
+                break
+            }
+        }
+    }
+    http.Client.close_body_quiet(move body)
+    ok
+}
+
+fn serve_connection(fd: std.os.Fd, config: Config) needs { std.sys.Net, http.Client, std.sys.Clock } {
+    let head = match read_request_head(fd) {
+        .Some(v) => v,
+        .None => return,
+    }
+    let req = match parse_request_head(head) {
+        .Some(v) => v,
+        .None => {
+            let _ = send_text_response(fd, "GET", 400u16, "bad request\n", "")
+            return
+        }
+    }
+    let method = req.method.clone()
+    let is_head = method == "HEAD"
+    if method != "GET" && method != "HEAD" {
+        let _ = send_text_response(fd, method, 405u16, "method not allowed\n", "Allow: GET, HEAD\r\n")
+        return
+    }
+    let target = req.target.clone()
+    let query = target.find("?") ?? target.len()
+    let raw_path = target[0..query].clone()
+    if raw_path == "/healthz" {
+        let _ = send_text_response(fd, method, 200u16, "ok\n", "")
+        return
+    }
+    if !raw_path.starts_with("/") || raw_path.len() <= 1u64 {
+        let _ = send_text_response(fd, method, 404u16, "not found\n", "")
+        return
+    }
+    let key = match decode_path(raw_path[1u64..raw_path.len()].clone()) {
+        .Ok(v) => v,
+        .Err(_) => {
+            let _ = send_text_response(fd, method, 400u16, "invalid object key\n", "")
+            return
+        }
+    }
+    if validate_key(config.clone(), key.clone()) is .Err(msg) {
+        let _ = send_text_response(fd, method, 400u16, "$msg\n", "")
+        return
+    }
+    let method_name = if is_head { "HEAD" } else { "GET" }
+    let now_secs = std.sys.Clock.wall().ns / 1000000000
+    let location = match presign_at(config.clone(), method_name, key.clone(), now_secs) {
+        .Ok(v) => v,
+        .Err(_) => {
+            let _ = send_text_response(fd, method, 500u16, "could not sign URL\n", "")
+            return
+        }
+    }
+    let req0 = if is_head { http.ClientRequest.head(location) } else { http.ClientRequest.get(location) }
+    let req1 = if is_head {
+        req0
+    } else {
+        match req.range.clone() {
+            .Some(range) => {
+                let with_range: Option<http.ClientRequest> = try { Option.Some(req0.with_header("Range", range)?) } catch { _ => Option.None }
+                match with_range {
+                    .Some(v) => v,
+                    .None => {
+                        let _ = send_text_response(fd, method, 400u16, "invalid Range header\n", "")
+                        return
+                    }
+                }
+            }
+            .None => req0,
+        }
+    }
+    let upstream_req = req1.with_timeout(http.ClientTimeout.streaming())
+    let opened_opt: Option<http.OpenedResponse> = try { Option.Some(http.Client.open(upstream_req)?) } catch { _ => Option.None }
+    let .Some(opened) = opened_opt else {
+        let _ = send_text_response(fd, method, 502u16, "could not reach object storage\n", "")
+        return
+    }
+    let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+    if status == 404u16 {
+        http.Client.close_body_quiet(move body)
+        let _ = send_text_response(fd, method, 404u16, "object not found\n", "")
+        return
+    }
+    if !(status == 200u16 || status == 206u16 || status == 416u16) {
+        http.Client.close_body_quiet(move body)
+        let _ = send_text_response(fd, method, 502u16, "object storage request failed\n", "")
+        return
+    }
+    let _ = stream_upstream(fd, method, key, status, headers, move body)
+}
+
+const PROXY_WORKERS: u64 = 4u64
+
+fn serve_worker(config: Config) needs { std.sys.Net, http.Client, std.sys.Clock, std.sys.Stdio } {
+    let listener = try { http.listen_reuseport_on(http.ANY_ADDR, config.port)? } catch { e => {
+        std.sys.Stdio.eprintln("share-proxy: bind 0.0.0.0:${config.port}: ${e}")
+        return
+    } }
+    loop {
+        let fd = try { std.sys.Net.accept(listener)? } catch { _ => break }
+        serve_connection(fd, config.clone())
+        std.sys.Net.close_quiet(move fd)
+    }
+    std.sys.Net.close_quiet(move listener)
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Clock, http.Client, std.tasks.Tasks } {
     let config = match load_config() {
-        .Ok(v) => v
+        .Ok(v) => v,
         .Err(err) => {
             std.sys.Stdio.eprintln("share-proxy: $err")
             return 1
@@ -301,20 +515,10 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Net, std.sys.Poll, st
     }
     let listen_msg = "share-proxy: listening on 0.0.0.0:${config.port} for bucket ${config.bucket}\n"
     let _ = try { std.sys.Stdio.write_err_bytes(std.bytes.of_str(listen_msg))?; true } catch { _ => false }
-    provide { ProxyApp(config.clone()) } {
-        let served = try {
-            http.serve_with(config.port, http.ServeOptions { addr: http.ANY_ADDR }, { _ms: u64 => http.TickAction.Continue })?
-            true
-        } catch {
-            _ => false,
-        }
-        if served {
-            0
-        } else {
-            std.sys.Stdio.eprintln("share-proxy: serve failed")
-            1
-        }
-    }
+    std.tasks.for_n_unordered(PROXY_WORKERS, PROXY_WORKERS, |_worker: u64| {
+        serve_worker(config.clone())
+    })
+    0
 }
 
 pub fn main() -> u8 {
@@ -375,4 +579,19 @@ test "does not double-prefix bucket subdomain" {
     }
     assert url.starts_with("https://my-bucket-hash.t3.storageapi.dev/clips/a.mp4?")
     assert !url.contains("my-bucket-hash.my-bucket-hash")
+}
+
+test "parses proxy request heads and decodes keys" {
+    let req = parse_request_head("GET /clips/a%20b.mp4?sig=1 HTTP/1.1\r\nHost: media.example\r\nRange: bytes=0-9\r\n\r\n") ?? ParsedRequest { method: "", target: "", range: .None }
+    assert req.method == "GET"
+    assert req.target == "/clips/a%20b.mp4?sig=1"
+    match req.range {
+        .Some(v) => assert v == "bytes=0-9"
+        .None => assert false
+    }
+    match decode_path("clips/a%20b.mp4") {
+        .Ok(v) => assert v == "clips/a b.mp4"
+        .Err(_) => assert false
+    }
+    assert decode_path("clips/%zz").is_err()
 }
