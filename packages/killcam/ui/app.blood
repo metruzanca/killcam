@@ -287,7 +287,7 @@ fn draw_status_chip(s: AppState, mut v: ui.View<Msg>, p: Palette) {
     }
     let dot_st = v.style(ui.Style { bg: .Some(tone), corners: .Circle })
     let text_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(tone) })
-    v.row("status_label", ui.Box { gap: 6.0, align: .Center }, |mut v| {
+    v.row("status_label", ui.Box { w: .Hug, gap: 6.0, align: .Center }, |mut v| {
         v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_st })
         v.text("label", truncate_text(text, 64), text_st)
     })
