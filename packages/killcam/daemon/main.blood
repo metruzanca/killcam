@@ -57,7 +57,9 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
             killcam.platform.tray_set_saving(saving)
             d.tray_saving = saving
         }
-        let detail = if !d.recorder_error.is_empty() {
+        let detail = if !d.recording_enabled {
+            "Recording stopped".clone()
+        } else if !d.recorder_error.is_empty() {
             "Recorder error: ${d.recorder_error}"
         } else if saving {
             "Saving clip...".clone()

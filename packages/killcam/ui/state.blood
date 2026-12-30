@@ -31,6 +31,10 @@ enum Msg {
     Poll
     Page(u64)
     SaveClip
+    AskStopRecording
+    CancelStopRecording
+    ConfirmStopRecording
+    StartRecording
     Reload
     OpenClip(str)
     CloseModal
@@ -89,6 +93,7 @@ struct AppState {
     close_window: bool = false
     present_pending: bool = false
     present_token: str = ""
+    recording_confirm: bool = false
     daemon_up: bool = false
     daemon_lost: bool = false
     last_seen_clip_id: str = ""
@@ -582,6 +587,17 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
                 }
                 .Err(err) => set_error(mut s, err)
             }
+            refresh_clips(mut s)
+        }
+        .AskStopRecording => s.recording_confirm = true
+        .CancelStopRecording => s.recording_confirm = false
+        .ConfirmStopRecording => {
+            s.recording_confirm = false
+            simple_rpc(mut s, killcam.rpc.request("stop_recording"), "Recording stopped")
+            refresh_clips(mut s)
+        }
+        .StartRecording => {
+            simple_rpc(mut s, killcam.rpc.request("start_recording"), "Recording started")
             refresh_clips(mut s)
         }
         .Reload => refresh_clips(mut s)

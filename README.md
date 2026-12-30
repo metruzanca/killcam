@@ -17,6 +17,7 @@ Ported and tested in Blood:
 - Embedded GStreamer video playback in the clip modal with Play/Pause, replay from the start after reaching the end, draggable seek and trim timeline, position display, and automatic reload when the active clip version changes.
 - Per-source audio mutes are saved on the clip sidecar, reflected in the preview, and applied when encoding uploads. Change the mutes locally, then delete and re-upload to regenerate the shared copy.
 - Uploads run in a background queue so encoding and network work do not block the UI or video preview. Renaming a clip renames its local version files, and uploaded object names include the title plus creation epoch.
+- Recording can be stopped and restarted from the header; stopping asks for confirmation and leaves the replay buffer off until recording is started again.
 - Bare StatusNotifierItem tray icon with Open Killcam, Save clip now, Quit, live tooltip status, and a red icon while clips are saving. The tray owns app lifetime: closing the window keeps recording, reopening from the tray shows it again, and Quit closes both daemon and window.
 
 Known simplifications: trim and share media jobs run synchronously in the daemon, and `share-proxy` buffers upstream responses instead of streaming them.
@@ -39,6 +40,8 @@ bin/killcamd &
 bin/killcam &
 bin/killcamctl status
 bin/killcamctl save
+bin/killcamctl stop-recording
+bin/killcamctl start-recording
 bin/killcamctl list
 bin/killcamctl trim <id> 0.5 8.0
 bin/killcamctl update <id> "Title" "Game" "tag1, tag2"

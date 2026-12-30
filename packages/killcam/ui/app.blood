@@ -197,6 +197,39 @@ fn step_ui(mut s: AppState, mut sh: ui.Window) needs { ui.WindowHost, std.sys.En
     step_video(mut s, mut sh)
 }
 
+fn draw_stop_recording_confirm(mut v: ui.View<Msg>, t: ui.Theme) {
+    let scrim = ui.Color.srgb(0u8, 0u8, 0u8, 0.62)
+    let stack_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(scrim) })
+    let panel_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: true
+        bg: .Some(t.bg)
+        border_w: 1.0
+        border: .Some(t.border)
+        radius: 14.0
+        pad: ui.Insets.all(18.0)
+    })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    v.stack("stop_recording_overlay", ui.Box { w: .Fill, h: .Fill, style: stack_st }, |mut v| {
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(Msg.CancelStopRecording)
+        v.decorative()
+        v.col("center", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }, |mut v| {
+            v.col("panel", ui.Box { w: .Fixed(380.0), h: .Hug, gap: 14.0, style: panel_st }, |mut v| {
+                v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CancelStopRecording)
+                v.text("title", "Stop recording?", title_st)
+                v.text_box("body", "Recording and the replay buffer will stop. You can start recording again later.", .Fill, .Hug, muted_st)
+                v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
+                    v.space()
+                    small_ghost_button(mut v, "cancel_stop_recording", "Cancel", Msg.CancelStopRecording, false)
+                    small_danger_button(mut v, "confirm_stop_recording", "Stop recording", Msg.ConfirmStopRecording, false)
+                })
+            })
+        })
+    })
+}
+
 fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let root = v.style(ui.Style { bg: .Some(t.bg), color: .Some(t.text) })
@@ -221,6 +254,8 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
                 v.text("app_title", "Killcam", title_st)
                 let status_text = if !s.status.error.is_empty() {
                     "Recorder error: ${s.status.error}"
+                } else if !s.status.recording_enabled {
+                    "Recording stopped"
                 } else if s.status.saving {
                     "Saving clip..."
                 } else if s.status.healthy {
@@ -238,7 +273,12 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
                     ui.kit.segments(mut v, "nav", ["Clips", "Settings"], s.page, 190.0, .Dark, |ix| Msg.Page(ix))
                     v.space()
                     ghost_button(mut v, "refresh", "Refresh", Msg.Reload, false)
-                    primary_button(mut v, "save_clip", "Save clip", Msg.SaveClip, false)
+                    if s.status.recording_enabled {
+                        ghost_button(mut v, "stop_recording", "Stop recording", Msg.AskStopRecording, false)
+                    } else {
+                        primary_button(mut v, "start_recording", "Start recording", Msg.StartRecording, false)
+                    }
+                    primary_button(mut v, "save_clip", "Save clip", Msg.SaveClip, !s.status.recording_enabled)
                 }
                 if !s.error.is_empty() {
                     v.text("error_banner", "Error: ${s.error}", error_st)
@@ -258,6 +298,9 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
         match modal_clip(s) {
             .Some(clip) => draw_modal(s, mut v, clip, t)
             .None => ()
+        }
+        if s.recording_confirm {
+            draw_stop_recording_confirm(mut v, t)
         }
     }
 }

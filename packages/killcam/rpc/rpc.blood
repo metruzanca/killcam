@@ -6,6 +6,7 @@ pub const MAX_LINE_BYTES: u64 = 8 * 1024 * 1024
 pub struct Status {
     pub healthy: bool = false
     pub recording: bool = false
+    pub recording_enabled: bool = true
     pub saving: bool = false
     pub error: str = ""
     pub last_clip_id: str = ""

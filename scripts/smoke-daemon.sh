@@ -62,7 +62,11 @@ while [ "$i" -lt 50 ]; do
   i=$((i + 1))
 done
 
-"$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["healthy"] and d["recording"], d'
+"$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["healthy"] and d["recording"] and d["recording_enabled"], d'
+"$CTL" stop-recording
+"$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["recording"] and not d["recording_enabled"], d'
+"$CTL" start-recording
+"$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["healthy"] and d["recording"] and d["recording_enabled"], d'
 "$CTL" save
 "$CTL" save
 i=0
