@@ -1,0 +1,178 @@
+namespace killcam.gui
+
+fn test_clip(id: str) -> killcam.core.ClipView {
+    killcam.core.ClipView {
+        id: id.clone()
+        created_at: "2026-12-30T12:00:00Z".clone()
+        active_file: "Ranked-clutch.mp4".clone()
+        title: "Ranked clutch".clone()
+        game: "Helldivers 2".clone()
+        tags: ["clutch", "ranked"]
+        duration: 30.0
+        width: 1920
+        height: 1080
+        tracks: ["Mix", "Mic", "Game", "Discord"]
+        versions: [killcam.core.VersionInfo {
+            file: "Ranked-clutch.mp4".clone()
+            created_at: "2026-12-30T12:00:00Z".clone()
+            kind: "original".clone()
+            duration: 30.0
+            width: 1920
+            height: 1080
+            tracks: ["Mix", "Mic", "Game", "Discord"]
+        }]
+    }
+}
+
+fn render_node_count(s: AppState, width: f32, height: f32) -> u64 {
+    let scene = ui.Scene.open<Msg>(1024u64, width, height)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = scene.step_with(s, mut shell, text, draw_ui)
+    let count = scene.node_count()
+    scene.close()
+    count
+}
+
+fn test_update(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .CancelStopRecording => {
+            s.confirm = .None
+            s.message = "cancel".clone()
+        }
+        .ConfirmStopRecording => {
+            s.confirm = .None
+            s.message = "confirm".clone()
+        }
+        .TogglePlay => s.video_playing = !s.video_playing
+        .PrevClip => s.message = "prev".clone()
+        .NextClip => s.message = "next".clone()
+        .CloseModal => {
+            s.modal_id = ""
+            s.message = "close".clone()
+        }
+        _ => ()
+    }
+    cmds
+}
+
+fn modal_state() -> AppState {
+    let s = AppState {}
+    s.clips.push(test_clip("clip-1"))
+    s.clips.push(test_clip("clip-2"))
+    s.modal_id = "clip-1".clone()
+    s.title = "Ranked clutch".clone()
+    s.game = "Helldivers 2".clone()
+    s.tags = "clutch, ranked".clone()
+    s.video_duration_ms = 30000
+    s.trim_start_sec = 2.0
+    s.trim_end_sec = 12.0
+    s
+}
+
+test "empty gallery renders at supported widths" {
+    let s = AppState {}
+    assert render_node_count(s, 1000.0, 640.0) > 24u64
+    assert render_node_count(s, 1180.0, 760.0) > 24u64
+    assert render_node_count(s, 1440.0, 900.0) > 24u64
+}
+
+test "populated gallery renders at breakpoint widths" {
+    let s = AppState {}
+    s.clips.push(test_clip("clip-1"))
+    s.clips.push(test_clip("clip-2"))
+    s.clips.push(test_clip("clip-3"))
+    s.clips.push(test_clip("clip-4"))
+    assert render_node_count(s, 1000.0, 640.0) > 80u64
+    assert render_node_count(s, 1180.0, 760.0) > 80u64
+    assert render_node_count(s, 1440.0, 900.0) > 80u64
+}
+
+test "clip modal renders at minimum and default sizes" {
+    let s = modal_state()
+    assert render_node_count(s, 1000.0, 640.0) > 120u64
+    assert render_node_count(s, 1180.0, 760.0) > 120u64
+}
+
+test "settings page renders clean and dirty states" {
+    let dirty = AppState { page: .Settings, settings_dirty: true }
+    let clean = AppState { page: .Settings, settings_dirty: false }
+    assert render_node_count(dirty, 1180.0, 760.0) > 80u64
+    assert render_node_count(clean, 1000.0, 640.0) > 80u64
+}
+
+test "long clip labels and many versions render" {
+    let clip = test_clip("clip-long")
+    clip.title = "A very long clip title that should wrap instead of escaping the card boundary on narrow windows".clone()
+    clip.game = "A game with a deliberately long display name that keeps going".clone()
+    clip.tags = ["clutch", "ranked", "long-tag-value", "another-long-tag"]
+    let vi: u64 = 0
+    while vi < 8u64 {
+        clip.versions.push(killcam.core.VersionInfo {
+            file: "A-very-long-version-file-name-${vi}.mp4".clone()
+            created_at: "2026-12-30T12:00:00Z".clone()
+            kind: if vi == 0u64 { "original".clone() } else { "trim".clone() }
+            duration: 30.0
+            width: 1920
+            height: 1080
+            tracks: ["Mix", "Mic", "Game", "Discord"]
+        })
+        vi += 1u64
+    }
+    let s = AppState {}
+    s.clips.push(clip.clone())
+    s.modal_id = "clip-long".clone()
+    s.title = clip.title.clone()
+    s.game = clip.game.clone()
+    s.tags = "clutch, ranked, long-tag-value, another-long-tag".clone()
+    s.video_duration_ms = 30000
+    assert render_node_count(s, 1000.0, 640.0) > 120u64
+    assert render_node_count(AppState { clips: [clip] }, 1000.0, 640.0) > 40u64
+}
+
+test "confirmation dialogs render" {
+    let card = AppState {}
+    card.clips.push(test_clip("clip-1"))
+    assert render_node_count(AppState { confirm: .StopRecording }, 1180.0, 760.0) > 40u64
+    assert render_node_count(AppState { confirm: .DeleteClip }, 1180.0, 760.0) > 40u64
+    assert render_node_count(AppState { confirm: .DeleteCard("clip-1".clone()) }, 1180.0, 760.0) > 40u64
+}
+
+test "confirmation keyboard paths cancel and confirm" {
+    let text = ui.OutlineText {}
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(1024u64, 1180.0, 760.0)
+    let state = AppState { confirm: .StopRecording }
+    let _ = scene.step_with(state, mut shell, text, draw_ui)
+    scene.input_with(mut state, ui.Input.Key { key: ui.KeyIn.Escape }, draw_ui, test_update)
+    assert confirm_tag(state) == 0u8
+    assert state.message == "cancel"
+
+    let scene2 = ui.Scene.open<Msg>(1024u64, 1180.0, 760.0)
+    let shell2 = ui.FakeShell {}
+    let state2 = AppState { confirm: .StopRecording }
+    let _ = scene2.step_with(state2, mut shell2, text, draw_ui)
+    scene2.input_with(mut state2, ui.Input.Key { key: ui.KeyIn.Enter }, draw_ui, test_update)
+    assert confirm_tag(state2) == 0u8
+    assert state2.message == "confirm"
+    scene.close()
+    scene2.close()
+}
+
+test "modal keyboard paths toggle playback and move clips" {
+    let text = ui.OutlineText {}
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(1024u64, 1180.0, 760.0)
+    let state = modal_state()
+    let _ = scene.step_with(state, mut shell, text, draw_ui)
+    scene.input_with(mut state, ui.Input.Key { key: ui.KeyIn.Space }, draw_ui, test_update)
+    assert state.video_playing
+    scene.input_with(mut state, ui.Input.Key { key: ui.KeyIn.Left }, draw_ui, test_update)
+    assert state.message == "prev"
+    scene.input_with(mut state, ui.Input.Key { key: ui.KeyIn.Right }, draw_ui, test_update)
+    assert state.message == "next"
+    scene.input_with(mut state, ui.Input.Key { key: ui.KeyIn.Escape }, draw_ui, test_update)
+    assert state.modal_id.is_empty()
+    assert state.message == "close"
+    scene.close()
+}

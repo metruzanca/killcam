@@ -130,7 +130,6 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
         border: .Some(p.border)
         radius: RADIUS_LG
         pad: ui.Insets.all(MODAL_PAD)
-        clip_children: true
     })
     let video_st = v.style(ui.Style { bg: .Some(p.bg), radius: RADIUS_MD, clip_children: true })
     let sidebar_st = v.style(ui.Style {
@@ -139,7 +138,6 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
         border: .Some(p.border)
         radius: RADIUS_MD
         pad: ui.Insets.all(SIDEBAR_PAD)
-        clip_children: true
     })
     let section_st = section_style(mut v, p)
     let label_st = label_style(mut v, p)
@@ -156,6 +154,8 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
             v.col("panel", ui.Box { w: .Fixed(panel_w), h: .Fixed(panel_h), gap: MODAL_GAP, style: panel_st }) { mut v =>
                 v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.CloseModal)
                 v.key(ui.KeyIn.Space, ui.Mods {}, Msg.TogglePlay)
+                v.key(ui.KeyIn.Left, ui.Mods {}, Msg.PrevClip)
+                v.key(ui.KeyIn.Right, ui.Mods {}, Msg.NextClip)
                 let has_prev = match adjacent_clip_id(s, -1i64) {
                     .Some(_) => true
                     .None => false
@@ -190,7 +190,7 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
                         let trim_dirty = trim_is_dirty(s)
                         let dur_ms = if s.video_duration_ms > 0 { s.video_duration_ms } else { (modal_duration(s) * 1000.0).to_i64() }
                         let time_text = "${killcam.core.format_timestamp(s.video_pos_ms.to_f64() / 1000.0)} / ${killcam.core.format_timestamp(dur_ms.to_f64() / 1000.0)}"
-                        let fixed_controls_w = 32.0 + 120.0 + 2.0 * 8.0
+                        let fixed_controls_w = 32.0 + 132.0 + 2.0 * 8.0
                         let timeline_w = std.f32.max(video_w - fixed_controls_w, 90.0)
                         v.row("controls", ui.Box { w: .Fixed(video_w), h: .Fixed(MODAL_CONTROLS_H), gap: 8.0, align: .Center }) { mut v =>
                             play_pause_button(mut v, s.video_playing, s.video_loaded_path.is_empty(), p)
@@ -235,10 +235,13 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
                             ui.kit.divider_h(mut v, "d_versions", .Dark)
                             draw_modal_versions(clip.clone(), mut v, section_st, p)
                         })
-                        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
-                            small_secondary_button(mut v, "reveal", "Open folder", Msg.Reveal, false)
-                            v.space()
-                            small_danger_button(mut v, "delete", "Delete clip", Msg.AskDelete, false)
+                        v.col("sidebar_footer", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
+                            v.text_box("shortcut_hint", "Space play  |  Left/Right clips  |  Esc close", .Fill, .Hug, label_st)
+                            v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
+                                small_secondary_button(mut v, "reveal", "Open folder", Msg.Reveal, false)
+                                v.space()
+                                small_danger_button(mut v, "delete", "Delete clip", Msg.AskDelete, false)
+                            })
                         })
                     }
                 }
