@@ -51,6 +51,7 @@ fn test_update(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cm
             s.modal_id = ""
             s.toast_text = "close".clone()
         }
+        .ToastHover(hovered) => s.toast_hovered = hovered
         _ => ()
     }
     cmds
@@ -248,15 +249,41 @@ test "upload errors and startup shares do not toast repeatedly" {
     assert s.toast_text == "Upload failed: network down"
 }
 
-test "toasts expire and clear" {
+test "toast progress tracks remaining time and pauses on hover" {
     let s = AppState {}
     set_message(mut s, "Clip deleted")
     assert s.toast_text == "Clip deleted"
-    s.toast_until_ns = 1u64
-    clear_expired_toast(mut s)
+    assert s.toast_duration_ns == 3_000_000_000u64
+    s.toast_last_ns = std.perf.now_ns() - 1_000_000_000u64
+    advance_toast(mut s)
+    let progress = toast_progress(s)
+    assert progress > 0.60 && progress < 0.72
+    set_toast_hovered(mut s, true)
+    let remaining = s.toast_remaining_ns
+    s.toast_last_ns = std.perf.now_ns() - 1_000_000_000u64
+    advance_toast(mut s)
+    assert s.toast_remaining_ns == remaining
+    set_toast_hovered(mut s, false)
+    s.toast_remaining_ns = 1u64
+    s.toast_last_ns = std.perf.now_ns() - 10_000_000u64
+    advance_toast(mut s)
     assert s.toast_text.is_empty()
     assert s.toast_action_url.is_empty()
     set_error(mut s, "Something failed")
     assert s.toast_kind == 2u8
     assert s.toast_text == "Something failed"
+}
+
+test "toast hover pauses and resumes progress" {
+    let text = ui.OutlineText {}
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(1024u64, 1180.0, 760.0)
+    let s = AppState {}
+    show_toast(mut s, "Clip deleted", 1u8, "", 3_000_000_000u64)
+    let _ = scene.step_with(s, mut shell, text, draw_ui)
+    scene.input_with(mut s, ui.Input.Move { x: 60.0, y: 680.0 }, draw_ui, test_update)
+    assert s.toast_hovered
+    scene.input_with(mut s, ui.Input.Move { x: 750.0, y: 300.0 }, draw_ui, test_update)
+    assert !s.toast_hovered
+    scene.close()
 }

@@ -2,7 +2,7 @@
 
 Instant-replay game clipping for Linux, rewritten in [Blood](https://github.com/anomalyco/blood). Press **F9** while playing to save the last 30 seconds. The daemon keeps `gpu-screen-recorder` running in a 2 minute replay buffer and finalizes each clip with `ffmpeg`.
 
-This repository replaces the Rust Outtakes implementation. On-disk formats, file names, and default paths stay compatible so existing clips and settings keep working.
+This repository replaces the Rust Outtakes implementation. On-disk formats, existing file names, and default paths stay compatible so existing clips and settings keep working.
 
 ## Status
 
@@ -16,7 +16,7 @@ Ported and tested in Blood:
 - `share-proxy`: Blood HTTP service with SigV4 presigned GET/HEAD, Range forwarding, key validation, and prefix restriction. Responses are buffered up to `PROXY_MAX_BYTES` (default 512 MiB).
 - Embedded GStreamer video playback in the clip modal with Play/Pause, replay from the start after reaching the end, draggable seek and trim timeline, position display, and automatic reload when the active clip version changes.
 - Per-source audio mutes are saved on the clip sidecar, reflected in the preview, and applied when encoding uploads. Change the mutes locally, then delete and re-upload to regenerate the shared copy.
-- Uploads run in a background queue so encoding and network work do not block the UI or video preview. Renaming a clip renames its local version files, and uploaded object names include the title plus creation epoch. Upload completion appears as a bottom-left toast with a Copy link action, and S3 settings can auto-copy the link to the clipboard after upload.
+- Uploads run in a background queue so encoding and network work do not block the UI or video preview. Renaming a clip renames its local version files, and uploaded object names include the title plus creation epoch. Upload completion appears as a bottom-left toast with a Copy link action and progress bar that pauses on hover, and S3 settings can auto-copy the link to the clipboard after upload.
 - Recording can be stopped and restarted from the header; stopping asks for confirmation, shows a stopping indicator, and leaves the replay buffer off until recording is started again.
 - Stop/restart recorder transitions and trim encoding run outside the UI request path so the window, preview, and audio keep responding while work completes.
 - Bare StatusNotifierItem tray icon with Open Killcam, Save clip now, Quit, live tooltip status, and a red icon while clips are saving. The tray owns app lifetime: closing the window keeps recording, reopening from the tray shows it again, and Quit closes both daemon and window.
@@ -66,7 +66,7 @@ Default paths match Outtakes:
 - Daemon socket: `$XDG_RUNTIME_DIR/killcam/daemon.sock`, or `~/.local/share/outtakes/daemon.sock` when no runtime directory exists
 - Recorder log: `~/.local/share/outtakes/recorder.log`
 
-Sidecars use the existing `ClipMeta` schema, including `shares` records and `_vN.mp4` versions. Clip files keep the `Outtakes_` prefix so existing libraries and share keys stay stable.
+Sidecars use the existing `ClipMeta` schema, including `shares` records and `_vN.mp4` versions. Existing clips keep their file names; new clips and renamed clips use a filesystem-safe stem derived from their title.
 
 ## Layout
 

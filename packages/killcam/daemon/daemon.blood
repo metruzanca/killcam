@@ -315,7 +315,8 @@ pub fn save_clip_worker(job_id: str) -> Result<str, str> needs { std.sys.Env, st
     killcam.core.remove_quiet(pending)
     let lock = try { std.sys.Fs.lock_path(std.path.join(dot.clone(), "save.lock"))? } catch { e => { killcam.core.remove_quiet(final_tmp.clone()); return .Err("save lock: ${killcam.core.format_io(e)}") } }
     defer std.sys.Fs.Lock.release(move lock)
-    let stem = killcam.core.new_clip_stem(clips_dir.clone(), now_local, game.clone())
+    let title = killcam.core.new_clip_title(game.clone(), now_local)
+    let stem = killcam.core.new_clip_stem(clips_dir.clone(), title.clone())
     let final_name = "${stem}.mp4"
     let final_path = std.path.join(clips_dir.clone(), final_name.clone())
     match killcam.core.rename_file(final_tmp.clone(), final_path.clone()) {
@@ -326,8 +327,6 @@ pub fn save_clip_worker(job_id: str) -> Result<str, str> needs { std.sys.Env, st
         }
     }
     let created = killcam.core.format_utc(now_ts)
-    let date_text = std.time.format_civil(now_local, "%Y-%m-%d %H:%M:%S")
-    let title = if game.trim().is_empty() { "Killcam $date_text" } else { game.clone() }
     let meta = killcam.core.ClipMeta {
         schema_version: 1
         id: stem.clone()

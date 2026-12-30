@@ -84,31 +84,6 @@ fn draw_modal_share(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipVie
     })
 }
 
-fn draw_modal_versions(clip: killcam.core.ClipView, mut v: ui.View<Msg>, heading_st: ui.StyleId, p: Palette) {
-    let muted_st = muted_style(mut v, p)
-    let label_st = label_style(mut v, p)
-    v.text("versions_h", "Versions", heading_st)
-    let vi: u64 = 0
-    for ver in clip.versions {
-        let is_active = ver.file == clip.active_file
-        v.row_ix(vi, ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            v.col("v_info", ui.Box { w: .Fill, gap: 2.0 }, |mut v| {
-                v.text_box("v_file", truncate_text(ver.file.clone(), 30), .Fill, .Hug, muted_st)
-                v.row("v_meta", ui.Box { gap: 6.0, align: .Center }, |mut v| {
-                    ui.kit.badge(mut v, "kind", ver.kind.clone(), if is_active { .Ok } else { .Neutral }, .Dark)
-                    if is_active {
-                        v.text("v_active", "Active", label_st)
-                    }
-                })
-            })
-            if !is_active {
-                small_secondary_button(mut v, "restore", "Restore", Msg.Restore(ver.file.clone()), false)
-            }
-        }
-        vi += 1
-    }
-}
-
 fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: Palette) {
     let vw = v.width()
     let vh = v.height()
@@ -146,6 +121,7 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
     let meta_st = meta_style(mut v, p)
     let time_st = time_style(mut v, p)
     let time_small_st = time_small_style(mut v, p)
+    let has_upload = existing_share(clip.clone()) is .Some(_)
     v.stack("modal_overlay", ui.Box { w: .Fill, h: .Fill, style: stack_st }, |mut v| {
         v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
         v.on_click(Msg.CloseModal)
@@ -225,15 +201,15 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
                             small_primary_button_fill(mut v, "apply", "Apply", Msg.UpdateClip, !details_dirty(s, clip.clone()))
                             ui.kit.divider_h(mut v, "d_share", .Dark)
                             draw_modal_share(s, mut v, clip.clone(), p, section_st)
-                            ui.kit.divider_h(mut v, "d_audio", .Dark)
-                            v.text("audio_h", "Mute audio", section_st)
-                            v.grid("audio_mutes", ui.Box { w: .Fill, gap: 4.0, align: .Center }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
-                                ui.kit.checkbox(mut v, "mute_mic", "Mic", if s.mute_mic { .Checked } else { .Unchecked }, Msg.ToggleMuteMic, .Dark)
-                                ui.kit.checkbox(mut v, "mute_game", "Game", if s.mute_game { .Checked } else { .Unchecked }, Msg.ToggleMuteGame, .Dark)
-                                ui.kit.checkbox(mut v, "mute_discord", "Discord", if s.mute_discord { .Checked } else { .Unchecked }, Msg.ToggleMuteDiscord, .Dark)
-                            })
-                            ui.kit.divider_h(mut v, "d_versions", .Dark)
-                            draw_modal_versions(clip.clone(), mut v, section_st, p)
+                            if !has_upload {
+                                ui.kit.divider_h(mut v, "d_audio", .Dark)
+                                v.text("audio_h", "Mute audio", section_st)
+                                v.grid("audio_mutes", ui.Box { w: .Fill, gap: 4.0, align: .Center }, [ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0), ui.GridTrack.fr(1.0)], |mut v| {
+                                    ui.kit.checkbox(mut v, "mute_mic", "Mic", if s.mute_mic { .Checked } else { .Unchecked }, Msg.ToggleMuteMic, .Dark)
+                                    ui.kit.checkbox(mut v, "mute_game", "Game", if s.mute_game { .Checked } else { .Unchecked }, Msg.ToggleMuteGame, .Dark)
+                                    ui.kit.checkbox(mut v, "mute_discord", "Discord", if s.mute_discord { .Checked } else { .Unchecked }, Msg.ToggleMuteDiscord, .Dark)
+                                })
+                            }
                         })
                         v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
                             small_secondary_button(mut v, "reveal", "Open folder", Msg.Reveal, false)

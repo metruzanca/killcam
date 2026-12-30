@@ -269,45 +269,24 @@ fn draw_confirm_overlays(s: AppState, mut v: ui.View<Msg>, p: Palette) {
 fn draw_status_chip(s: AppState, mut v: ui.View<Msg>, p: Palette) {
     let text = if !s.status.error.is_empty() {
         "Recorder error: ${s.status.error}"
-    } else if s.status.stopping {
-        "Stopping..."
     } else if !s.status.recording_enabled {
         "Recording stopped"
-    } else if s.status.saving {
-        "Saving clip..."
     } else if s.status.healthy {
         "Recording"
     } else {
         "Recorder starting"
     }
-    let dot_color = if !s.status.error.is_empty() {
+    let tone = if !s.status.error.is_empty() {
         p.danger
-    } else if s.status.stopping {
-        p.warning
-    } else if !s.status.recording_enabled {
-        p.subtle
-    } else if s.status.saving {
-        p.info
-    } else if s.status.healthy {
-        p.success
-    } else {
-        p.warning
-    }
-    let fg = if !s.status.error.is_empty() {
-        p.danger
-    } else if s.status.stopping {
-        p.warning
     } else if !s.status.recording_enabled {
         p.muted
-    } else if s.status.saving {
-        p.info
     } else if s.status.healthy {
         p.success
     } else {
         p.warning
     }
-    let dot_st = v.style(ui.Style { bg: .Some(dot_color), corners: .Circle })
-    let text_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(fg) })
+    let dot_st = v.style(ui.Style { bg: .Some(tone), corners: .Circle })
+    let text_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(tone) })
     v.row("status_label", ui.Box { gap: 6.0, align: .Center }, |mut v| {
         v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_st })
         v.text("label", truncate_text(text, 64), text_st)
@@ -326,7 +305,7 @@ fn draw_toast(s: AppState, mut v: ui.View<Msg>, p: Palette) {
         border_w: 1.0
         border: .Some(p.border_strong)
         radius: RADIUS_MD
-        pad: ui.Insets.xy(12.0, 10.0)
+        pad: ui.Insets { left: 12.0, top: 10.0, right: 12.0, bottom: 9.0 }
         shadow_blur: 16.0
         shadow_dy: 4.0
         shadow_alpha: 0.32
@@ -341,6 +320,8 @@ fn draw_toast(s: AppState, mut v: ui.View<Msg>, p: Palette) {
     }
     let dot_st = v.style(ui.Style { bg: .Some(tone), corners: .Circle })
     let text_st = body_style(mut v, p)
+    let progress = toast_progress(s)
+    let hovered = s.toast_hovered
     v.stack("toast_layer", ui.Box { w: .Fill, h: .Fill, style: layer_st }, |mut v| {
         v.col("toast_anchor", ui.Box {
             w: .Fill
@@ -349,14 +330,46 @@ fn draw_toast(s: AppState, mut v: ui.View<Msg>, p: Palette) {
             justify: .End
             pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 46.0 }
         }, |mut v| {
-            v.row("toast", ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 10.0, align: .Center, style: panel_st }, |mut v| {
-                v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot_st })
-                v.text_box("text", s.toast_text.clone(), .Fill, .Hug, text_st)
-                if !s.toast_action_url.is_empty() {
-                    small_secondary_button(mut v, "toast_copy", "Copy link", Msg.CopyLink(s.toast_action_url.clone()), false)
+            v.col("toast", ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 8.0, style: panel_st }, |mut v| {
+                v.row("toast_content", ui.Box { w: .Fill, h: .Hug, gap: 10.0, align: .Center }, |mut v| {
+                    v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot_st })
+                    v.text_box("text", s.toast_text.clone(), .Fill, .Hug, text_st)
+                    if !s.toast_action_url.is_empty() {
+                        small_secondary_button(mut v, "toast_copy", "Copy link", Msg.CopyLink(s.toast_action_url.clone()), false)
+                    }
+                })
+                let bar_w: f32 = 396.0
+                v.canvas_static("toast_progress", ui.Size { w: bar_w, h: 4.0 }, |mut c| {
+                    let cy = 2.0
+                    let x0 = 1.5
+                    let x1 = bar_w - 1.5
+                    let track = ui.canvas.StrokeStyle { width: 3.0, ink: p.border, caps: ui.CAP_ROUND }
+                    c.line(ui.canvas.Pt.new(x0, cy), ui.canvas.Pt.new(x1, cy), track)
+                    if progress > 0.001 {
+                        let fill_x = x0 + (x1 - x0) * progress
+                        let fill = ui.canvas.StrokeStyle { width: 3.0, ink: tone, caps: ui.CAP_ROUND }
+                        c.line(ui.canvas.Pt.new(x0, cy), ui.canvas.Pt.new(fill_x, cy), fill)
+                    }
+                })
+            })
+            v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> {
+                match ev.kind {
+                    .Move => if hovered { .Pass } else { .Send(Msg.ToastHover(true)) }
+                    .Leave => if hovered { .Send(Msg.ToastHover(false)) } else { .Pass }
+                    _ => .Pass
                 }
             })
         })
+    })
+}
+
+fn draw_recording_button(s: AppState, mut v: ui.View<Msg>) {
+    v.col("record_action", ui.Box { w: .Fixed { pt: 136.0 }, h: .Fixed { pt: 32.0 } }, |mut v| {
+        if s.status.recording_enabled {
+            ui.kit.button(mut v, "stop_recording", "Stop recording", ui.kit.ButtonStyle { kind: .Ghost, fill: true }, .Dark, Msg.AskStopRecording)
+        } else {
+            ui.kit.button(mut v, "start_recording", "Start recording", ui.kit.ButtonStyle { kind: .Primary, fill: true }, .Dark, Msg.StartRecording)
+        }
     })
 }
 
@@ -394,16 +407,7 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
                     ui.kit.segments(mut v, "nav", ["Clips", "Settings"], page_index(s.page), 190.0, .Dark, |ix| Msg.Page(page_at(ix)))
                     v.space()
                     ghost_button(mut v, "refresh", "Refresh", Msg.Reload, false)
-                    if s.status.stopping {
-                        v.row("stopping_indicator", ui.Box { h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center }, |mut v| {
-                            ui.kit.spinner(mut v, "stop_recording_spinner", 14.0, p.muted)
-                            v.text("stopping_text", "Stopping...", muted_st)
-                        })
-                    } else if s.status.recording_enabled {
-                        ghost_button(mut v, "stop_recording", "Stop recording", Msg.AskStopRecording, false)
-                    } else {
-                        primary_button(mut v, "start_recording", "Start recording", Msg.StartRecording, false)
-                    }
+                    draw_recording_button(s, mut v)
                     primary_button(mut v, "save_clip", "Save clip", Msg.SaveClip, !s.status.recording_enabled || s.status.stopping)
                 }
                 if s.page == .Settings {

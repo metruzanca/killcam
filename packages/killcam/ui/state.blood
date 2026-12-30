@@ -64,7 +64,6 @@ enum Msg {
     TimelineUp
     ResetTrim
     TrimClip
-    Restore(str)
     SharePreset(u64)
     ToggleShareSelect
     ShareClip
@@ -82,6 +81,7 @@ enum Msg {
     ToggleAutostart
     TogglePathStyle
     ToggleAutoCopy
+    ToastHover(bool)
     VideoTick
     TogglePlay
     WindowDragStart
@@ -104,7 +104,10 @@ struct AppState {
     clips: Vec<killcam.core.ClipView> = []
     toast_text: str = ""
     toast_kind: u8 = 0
-    toast_until_ns: u64 = 0
+    toast_duration_ns: u64 = 0
+    toast_remaining_ns: u64 = 0
+    toast_last_ns: u64 = 0
+    toast_hovered: bool = false
     toast_action_url: str = ""
     clipboard_pending: Option<str> = .None
     clipboard_quiet: bool = false
@@ -191,6 +194,16 @@ fn preset_label(ix: u64) -> str {
     }
 }
 
+fn clear_toast(mut s: AppState) {
+    s.toast_text = ""
+    s.toast_kind = 0
+    s.toast_action_url = ""
+    s.toast_duration_ns = 0
+    s.toast_remaining_ns = 0
+    s.toast_last_ns = 0
+    s.toast_hovered = false
+}
+
 fn show_toast(mut s: AppState, move text: str, kind: u8, move action_url: str, duration_ns: u64) {
     if text.is_empty() {
         return
@@ -198,15 +211,68 @@ fn show_toast(mut s: AppState, move text: str, kind: u8, move action_url: str, d
     s.toast_text = text
     s.toast_kind = kind
     s.toast_action_url = action_url
-    s.toast_until_ns = std.perf.now_ns() + duration_ns
+    s.toast_duration_ns = duration_ns
+    s.toast_remaining_ns = duration_ns
+    s.toast_last_ns = std.perf.now_ns()
+    s.toast_hovered = false
 }
 
-fn clear_expired_toast(mut s: AppState) {
-    if !s.toast_text.is_empty() && std.perf.now_ns() >= s.toast_until_ns {
-        s.toast_text = ""
-        s.toast_kind = 0
-        s.toast_action_url = ""
+fn advance_toast(mut s: AppState) {
+    if s.toast_text.is_empty() {
+        return
     }
+    let now = std.perf.now_ns()
+    if s.toast_hovered {
+        s.toast_last_ns = now
+        return
+    }
+    if s.toast_last_ns == 0u64 {
+        s.toast_last_ns = now
+        return
+    }
+    let elapsed = if now > s.toast_last_ns { now - s.toast_last_ns } else { 0u64 }
+    if elapsed > 0u64 {
+        if elapsed >= s.toast_remaining_ns {
+            s.toast_remaining_ns = 0u64
+        } else {
+            s.toast_remaining_ns = s.toast_remaining_ns - elapsed
+        }
+        s.toast_last_ns = now
+    }
+    if s.toast_remaining_ns == 0u64 {
+        clear_toast(mut s)
+    }
+}
+
+fn set_toast_hovered(mut s: AppState, hovered: bool) {
+    if s.toast_text.is_empty() || s.toast_hovered == hovered {
+        return
+    }
+    if hovered {
+        advance_toast(mut s)
+        if s.toast_text.is_empty() {
+            return
+        }
+        s.toast_hovered = true
+        s.toast_last_ns = std.perf.now_ns()
+    } else {
+        s.toast_hovered = false
+        s.toast_last_ns = std.perf.now_ns()
+    }
+}
+
+fn toast_progress(s: AppState) -> f32 {
+    if s.toast_text.is_empty() || s.toast_duration_ns == 0u64 {
+        return 0.0
+    }
+    let ratio = s.toast_remaining_ns.to_f64() / s.toast_duration_ns.to_f64()
+    if ratio <= 0.0 {
+        return 0.0
+    }
+    if ratio >= 1.0 {
+        return 1.0
+    }
+    ratio.to_f32()
 }
 
 fn set_error(mut s: AppState, move msg: str) {
@@ -422,7 +488,12 @@ fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net
                     let next_id = v.last_clip_id.clone()
                     let previous_present = s.status.present_seq
                     let was_trimming = !s.status.trimming_clip_id.is_empty()
+                    let was_stopping = s.status.stopping
+                    let was_recording_enabled = s.status.recording_enabled
                     s.status = v
+                    if was_up && !s.status.stopping && !s.status.recording_enabled && (was_stopping || was_recording_enabled) && s.status.error.is_empty() {
+                        set_message(mut s, "Recording stopped")
+                    }
                     if was_up && s.status.present_seq != previous_present {
                         s.present_pending = true
                         s.present_token = s.status.activation_token.clone()
@@ -725,7 +796,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .ConfirmStopRecording => {
             s.confirm = .None
             match killcam.rpc.call(killcam.rpc.request("stop_recording")) {
-                .Ok(resp) => if !resp.ok { set_error(mut s, resp.error) } else { set_message(mut s, "Recording stopped") }
+                .Ok(resp) => if !resp.ok { set_error(mut s, resp.error) } else { set_message(mut s, "Stopping recording...") }
                 .Err(err) => set_error(mut s, err)
             }
             refresh_clips(mut s)
@@ -806,11 +877,6 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             }
             refresh_clips(mut s)
         }
-        .Restore(file) => {
-            let req = killcam.rpc.RpcRequest { method: "restore_version".clone(), id_arg: s.modal_id.clone(), file }
-            simple_rpc(mut s, req, "Version restored")
-            refresh_clips(mut s)
-        }
         .SharePreset(ix) => {
             s.share_preset = ix
             s.share_select_open = false
@@ -881,9 +947,10 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             s.base_cfg.share.auto_copy = !s.base_cfg.share.auto_copy
             s.settings_dirty = true
         }
+        .ToastHover(hovered) => set_toast_hovered(mut s, hovered)
         .VideoTick => {
             s.ui_tick += 1
-            clear_expired_toast(mut s)
+            advance_toast(mut s)
             if !s.video_loaded_path.is_empty() {
                 if s.video_playing && !killcam.platform.video_is_playing() {
                     s.video_playing = false

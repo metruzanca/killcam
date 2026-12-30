@@ -123,7 +123,7 @@ while [ "$i" -lt 150 ]; do
   sleep 0.1
   i=$((i + 1))
 done
-"$CTL" list | python3 -c 'import json,sys; ds=json.load(sys.stdin); assert len(ds)==2, len(ds)'
+"$CTL" list | python3 -c 'import json,sys; ds=json.load(sys.stdin); assert len(ds)==2 and all(not c["active_file"].startswith("Outtakes_") for c in ds), ds'
 "$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["saving"] and not d["last_clip_error"], d'
 id="$("$CTL" list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')"
 "$CTL" update "$id" "My Clip" "Helldivers 2" "fun, coop, fun" |

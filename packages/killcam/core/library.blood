@@ -181,13 +181,18 @@ pub fn unique_stem(clips_dir: str, base: str) -> str needs { std.sys.Fs } {
     }
 }
 
-// Builds Outtakes_YYYY-MM-DD_HH-MM-SS[_Game] and makes it unique in dir.
-pub fn new_clip_stem(clips_dir: str, now: std.time.DateTime, game: str) -> str needs { std.sys.Fs } {
-    let base = "Outtakes_${std.time.format_civil(now, "%Y-%m-%d_%H-%M-%S")}"
-    let slug = slugify(game)
-    if !slug.is_empty() {
-        base.push("_$slug")
+pub fn new_clip_title(game: str, now: std.time.DateTime) -> str {
+    let date_text = std.time.format_civil(now, "%Y-%m-%d %H:%M:%S")
+    if game.trim().is_empty() {
+        return "Killcam $date_text"
     }
+    game.trim().clone()
+}
+
+// Builds a filesystem-safe stem from the clip title and makes it unique in dir.
+pub fn new_clip_stem(clips_dir: str, title: str) -> str needs { std.sys.Fs } {
+    let slug = slugify(title)
+    let base = if slug.is_empty() { "Killcam".clone() } else { slug }
     unique_stem(clips_dir, base)
 }
 
@@ -581,11 +586,10 @@ pub fn rename_clip_files(clips_dir: str, move meta: ClipMeta) -> Result<ClipMeta
 
 pub fn update_clip_metadata(clips_dir: str, id: str, title: str, game: str, tags: [str]) -> Result<ClipMeta, str> needs { std.sys.Fs } {
     let meta = load_clip(clips_dir.clone(), id.clone())?
-    let old_title = meta.title.clone()
     meta.title = title.trim().clone()
     meta.game = game.trim().clone()
     meta.tags = normalize_tags(tags)
-    let updated = if meta.title != old_title && !slugify(meta.title.clone()).is_empty() {
+    let updated = if !slugify(meta.title.clone()).is_empty() {
         rename_clip_files(clips_dir.clone(), meta.clone())?
     } else {
         meta.clone()
