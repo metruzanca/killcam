@@ -72,7 +72,7 @@ exec ${pkgs.clang}/bin/clang \\
   -I${pkgs.wgpu-native.dev}/include \\
   $gst_cflags \\
   $gst_ldflags \\
-  -L${pkgs.wgpu-native}/lib -lwgpu_native \\
+  -L${pkgs.wgpu-native}/lib -Wl,-rpath,${pkgs.wgpu-native}/lib -lwgpu_native \\
   -L${pkgs.dbus.lib}/lib -ldbus-1 \\
   "\$@"
 WRAP
