@@ -304,3 +304,23 @@ test "settings and clip metadata schedule autosave" {
     m.modal_id = ""
     assert render_node_count(s, 1180.0, 760.0) > 20u64
 }
+
+test "ongoing toast has no progress bar and stays until replaced" {
+    let s = AppState {}
+    show_ongoing_toast(mut s, "Stopping recording...", 0u8)
+    assert s.toast_duration_ns == 0u64
+    assert toast_progress(s) == 0.0
+    s.toast_last_ns = std.perf.now_ns() - 1_000_000_000u64
+    advance_toast(mut s)
+    assert s.toast_text == "Stopping recording..."
+    assert render_node_count(s, 1180.0, 760.0) > 24u64
+}
+
+test "date tooltip renders" {
+    let s = AppState {
+        tooltip_text: "2026-12-30 13:45:12".clone()
+        tooltip_x: 120.0
+        tooltip_y: 200.0
+    }
+    assert render_node_count(s, 1180.0, 760.0) > 24u64
+}

@@ -79,6 +79,8 @@ enum Msg {
     TogglePathStyle
     ToggleAutoCopy
     ToastHover(bool)
+    ShowTooltip(str, f32, f32)
+    HideTooltip
     VideoTick
     TogglePlay
     WindowDragStart
@@ -106,6 +108,11 @@ struct AppState {
     toast_last_ns: u64 = 0
     toast_hovered: bool = false
     toast_action_url: str = ""
+    tooltip_text: str = ""
+    tooltip_x: f32 = 0.0
+    tooltip_y: f32 = 0.0
+    now_epoch: i64 = 0
+    local_offset_secs: i64 = 0
     clipboard_pending: Option<str> = .None
     clipboard_quiet: bool = false
     share_states: Map<str, str> = Map.new<str, str>()
@@ -216,8 +223,24 @@ fn show_toast(mut s: AppState, move text: str, kind: u8, move action_url: str, d
     s.toast_hovered = false
 }
 
+fn show_ongoing_toast(mut s: AppState, move text: str, kind: u8) {
+    if text.is_empty() {
+        return
+    }
+    s.toast_text = text
+    s.toast_kind = kind
+    s.toast_action_url = ""
+    s.toast_duration_ns = 0u64
+    s.toast_remaining_ns = 0u64
+    s.toast_last_ns = std.perf.now_ns()
+    s.toast_hovered = false
+}
+
 fn advance_toast(mut s: AppState) {
     if s.toast_text.is_empty() {
+        return
+    }
+    if s.toast_duration_ns == 0u64 {
         return
     }
     let now = std.perf.now_ns()
@@ -334,12 +357,59 @@ fn track_uploads(mut s: AppState) {
     s.share_states_ready = true
 }
 
-fn format_clip_date(iso: str) -> str {
-    let t = iso.trim()
-    if t.len() >= 16 && t.byte(10) == 'T' {
-        return "${t[0..10]} ${t[11..16]}"
+fn update_now(mut s: AppState) needs { std.sys.Clock } {
+    let ts = std.sys.Clock.wall()
+    s.now_epoch = ts.ns / 1_000_000_000
+    s.local_offset_secs = try { std.sys.Clock.zone_offset(ts)? } catch { _ => 0i64 }
+}
+
+fn format_clip_exact(iso: str, offset_secs: i64) -> str {
+    let epoch = killcam.core.utc_iso_to_epoch_secs(iso.clone())
+    if epoch == 0i64 {
+        return iso.trim().clone()
     }
-    t.clone()
+    let ts = std.time.Timestamp { ns: epoch * 1_000_000_000 }
+    let dt = std.time.at_offset(ts, offset_secs)
+    std.time.format_civil(dt, "%Y-%m-%d %H:%M:%S")
+}
+
+fn format_clip_relative(iso: str, now_epoch: i64, offset_secs: i64) -> str {
+    let epoch = killcam.core.utc_iso_to_epoch_secs(iso)
+    if epoch == 0i64 {
+        return ""
+    }
+    let local_now = now_epoch + offset_secs
+    let local_clip = epoch + offset_secs
+    let now_day = local_now / 86400i64
+    let clip_day = local_clip / 86400i64
+    let day_diff = now_day - clip_day
+    if day_diff <= 0i64 {
+        let elapsed = if now_epoch > epoch { now_epoch - epoch } else { 0i64 }
+        if elapsed < 60i64 {
+            return "just now".clone()
+        }
+        if elapsed < 3600i64 {
+            let mins = elapsed / 60i64
+            if mins == 1i64 {
+                return "1 minute ago".clone()
+            }
+            return "${mins} minutes ago"
+        }
+        let hours = elapsed / 3600i64
+        if hours == 1i64 {
+            return "1 hour ago".clone()
+        }
+        return "${hours} hours ago"
+    }
+    if day_diff == 1i64 {
+        return "yesterday".clone()
+    }
+    if day_diff < 7i64 {
+        return "${day_diff} days ago"
+    }
+    let ts = std.time.Timestamp { ns: epoch * 1_000_000_000 }
+    let dt = std.time.at_offset(ts, offset_secs)
+    std.time.format_date(dt.date)
 }
 
 fn modal_clip(s: AppState) -> Option<killcam.core.ClipView> {
@@ -859,11 +929,12 @@ fn tick_autosaves(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Ne
     }
 }
 
-fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix, std.sys.Net, killcam.platform.Video } {
+fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, killcam.platform.Video } {
     match move msg {
         .Poll => refresh_clips(mut s)
         .Page(p) => {
             s.page = p
+            s.tooltip_text = ""
             if p == .Settings && !s.settings_loaded {
                 load_settings(mut s)
             }
@@ -873,7 +944,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .ConfirmStopRecording => {
             s.confirm = .None
             match killcam.rpc.call(killcam.rpc.request("stop_recording")) {
-                .Ok(resp) => if !resp.ok { set_error(mut s, resp.error) } else { set_message(mut s, "Stopping recording...") }
+                .Ok(resp) => if !resp.ok { set_error(mut s, resp.error) } else { show_ongoing_toast(mut s, "Stopping recording...", 0u8) }
                 .Err(err) => set_error(mut s, err)
             }
             refresh_clips(mut s)
@@ -884,11 +955,13 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         }
         .OpenClip(id) => {
             save_details_now(mut s)
+            s.tooltip_text = ""
             open_modal(mut s, id)
         }
         .CloseModal => {
             save_details_now(mut s)
             s.modal_id = ""
+            s.tooltip_text = ""
             clear_modal_delete_confirm(mut s)
             s.share_select_open = false
             s.trim_drag_mode = 0
@@ -940,7 +1013,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             match killcam.rpc.call(req) {
                 .Ok(resp) => {
                     if resp.ok {
-                        set_message(mut s, "Trimming clip...")
+                        show_ongoing_toast(mut s, "Trimming clip...", 0u8)
                     } else {
                         set_error(mut s, resp.error)
                     }
@@ -1010,8 +1083,15 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             mark_settings_dirty(mut s)
         }
         .ToastHover(hovered) => set_toast_hovered(mut s, hovered)
+        .ShowTooltip(text, x, y) => {
+            s.tooltip_text = text
+            s.tooltip_x = x
+            s.tooltip_y = y
+        }
+        .HideTooltip => s.tooltip_text = ""
         .VideoTick => {
             s.ui_tick += 1
+            update_now(mut s)
             advance_toast(mut s)
             tick_autosaves(mut s)
             if !s.video_loaded_path.is_empty() {
@@ -1077,14 +1157,22 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         }
         .CloseWindow => {
             flush_pending_saves(mut s)
+            s.tooltip_text = ""
             s.close_window = true
         }
     }
 }
 
-test "clip date formatting" {
-    assert format_clip_date("2026-12-29T13:45:12Z") == "2026-12-29 13:45"
-    assert format_clip_date("") == ""
+test "relative clip dates use readable buckets" {
+    let now = killcam.core.utc_iso_to_epoch_secs("2026-12-30T14:00:00Z")
+    assert format_clip_relative("2026-12-30T13:59:30Z", now, 0i64) == "just now"
+    assert format_clip_relative("2026-12-30T13:55:00Z", now, 0i64) == "5 minutes ago"
+    assert format_clip_relative("2026-12-30T11:00:00Z", now, 0i64) == "3 hours ago"
+    assert format_clip_relative("2026-12-29T13:00:00Z", now, 0i64) == "yesterday"
+    assert format_clip_relative("2026-12-27T13:00:00Z", now, 0i64) == "3 days ago"
+    assert format_clip_relative("2026-12-22T13:00:00Z", now, 0i64) == "2026-12-22"
+    assert format_clip_exact("2026-12-29T13:45:12Z", 0i64) == "2026-12-29 13:45:12"
+    assert format_clip_relative("", now, 0i64) == ""
 }
 
 test "timeline hit testing picks nearest handle" {

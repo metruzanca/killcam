@@ -33,8 +33,7 @@ fn draw_clip_card(mut v: ui.View<Msg>, ix: u64, card_w: f32, clip: killcam.core.
                 }
             }
             v.text_box("title", clip.title.clone(), .Fill, .Hug, title_st)
-            let game = if clip.game.is_empty() { clip.id.clone() } else { clip.game.clone() }
-            v.text_box("meta", "${game}  ${format_clip_date(clip.created_at.clone())}", .Fill, .Hug, meta_st)
+            draw_relative_date(mut v, "meta", clip.created_at.clone(), s.now_epoch, s.local_offset_secs, meta_st)
             if clip.tags.len() > 0 {
                 let tag_text = ""
                 for tag in clip.tags {

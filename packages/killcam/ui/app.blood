@@ -293,6 +293,80 @@ fn draw_status_chip(s: AppState, mut v: ui.View<Msg>, p: Palette) {
     })
 }
 
+fn draw_record_switch(mut v: ui.View<Msg>, checked: bool, move msg: Msg, p: Palette) {
+    let track_w: f32 = 36.0
+    let track_h: f32 = 22.0
+    let thumb_w: f32 = 18.0
+    let knob_x = if checked { track_w - 2.0 - thumb_w } else { 2.0 }
+    let track_color = if checked { p.accent } else { p.subtle.with_alpha(0.45) }
+    let track_st = v.style(ui.Style { corners: .Capsule, bg: .Some(track_color) })
+    let rail_st = v.style(ui.Style {
+        pad: ui.Insets { left: knob_x, top: 2.0, right: track_w - thumb_w - knob_x, bottom: 2.0 }
+    })
+    v.stack("record_switch", ui.Box { w: .Fixed { pt: track_w }, h: .Fixed { pt: track_h } }) { mut v =>
+        let owner = v.scope_id().child("action")
+        let action_st = v.style(ui.Style {
+            font: ui.Font.sized(0.0, 0u8)
+            bg: .Some(ui.Color.clear())
+            pad: ui.Insets.zero()
+            focus_for: owner
+        })
+        v.button_box("action", "Recording", .Fill, .Fill, action_st, move msg)
+        v.describe_switch(checked)
+        v.col("overlay", ui.Box { w: .Fill, h: .Fill, style: track_st }, |mut v| {
+            v.decorative()
+            v.col("rail", ui.Box { w: .Fill, h: .Fill, style: rail_st }, |mut v| {
+                let thumb_st = v.style(ui.Style {
+                    corners: .Capsule
+                    bg: .Some(p.text)
+                    shadow_blur: 2.0
+                    shadow_dy: 0.5
+                    shadow_alpha: 0.24
+                })
+                v.col("thumb", ui.Box { w: .Fixed { pt: thumb_w }, h: .Fill, style: thumb_st }, |mut _v| {})
+            })
+        })
+    }
+}
+
+fn draw_tooltip(s: AppState, mut v: ui.View<Msg>, p: Palette) {
+    if s.tooltip_text.is_empty() {
+        return
+    }
+    let vw = v.width()
+    let vh = v.height()
+    let x = modal_clamp(s.tooltip_x, 8.0, std.f32.max(vw - 220.0, 8.0))
+    let y = std.f32.min(s.tooltip_y, std.f32.max(vh - 40.0, 8.0))
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    let tip_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        bg: .Some(p.text)
+        border_w: 1.0
+        border: .Some(p.border_strong)
+        radius: RADIUS_SM
+        pad: ui.Insets.xy(8.0, 4.0)
+        shadow_blur: 8.0
+        shadow_dy: 2.0
+        shadow_alpha: 0.22
+    })
+    let label_st = v.style(ui.Style {
+        font: ui.Font.sized(11.0, ui.FACE_MEDIUM)
+        color: .Some(p.bg)
+    })
+    v.stack("tooltip_layer", ui.Box { w: .Fill, h: .Fill, style: layer_st }, |mut v| {
+        v.col("tooltip_pos", ui.Box {
+            w: .Fill
+            h: .Fill
+            pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 }
+        }, |mut v| {
+            v.row("tooltip", ui.Box { w: .Hug, h: .Hug, style: tip_st }, |mut v| {
+                v.text("label", s.tooltip_text.clone(), label_st)
+            })
+        })
+    })
+}
+
 fn draw_toast(s: AppState, mut v: ui.View<Msg>, p: Palette) {
     if s.toast_text.is_empty() {
         return
@@ -338,19 +412,21 @@ fn draw_toast(s: AppState, mut v: ui.View<Msg>, p: Palette) {
                         small_secondary_button(mut v, "toast_copy", "Copy link", Msg.CopyLink(s.toast_action_url.clone()), false)
                     }
                 })
-                let bar_w: f32 = 396.0
-                v.canvas_static("toast_progress", ui.Size { w: bar_w, h: 4.0 }, |mut c| {
-                    let cy = 2.0
-                    let x0 = 1.5
-                    let x1 = bar_w - 1.5
-                    let track = ui.canvas.StrokeStyle { width: 3.0, ink: p.border, caps: ui.CAP_ROUND }
-                    c.line(ui.canvas.Pt.new(x0, cy), ui.canvas.Pt.new(x1, cy), track)
-                    if progress > 0.001 {
-                        let fill_x = x0 + (x1 - x0) * progress
-                        let fill = ui.canvas.StrokeStyle { width: 3.0, ink: tone, caps: ui.CAP_ROUND }
-                        c.line(ui.canvas.Pt.new(x0, cy), ui.canvas.Pt.new(fill_x, cy), fill)
-                    }
-                })
+                if s.toast_duration_ns > 0u64 {
+                    let bar_w: f32 = 396.0
+                    v.canvas_static("toast_progress", ui.Size { w: bar_w, h: 4.0 }, |mut c| {
+                        let cy = 2.0
+                        let x0 = 1.5
+                        let x1 = bar_w - 1.5
+                        let track = ui.canvas.StrokeStyle { width: 3.0, ink: p.border, caps: ui.CAP_ROUND }
+                        c.line(ui.canvas.Pt.new(x0, cy), ui.canvas.Pt.new(x1, cy), track)
+                        if progress > 0.001 {
+                            let fill_x = x0 + (x1 - x0) * progress
+                            let fill = ui.canvas.StrokeStyle { width: 3.0, ink: tone, caps: ui.CAP_ROUND }
+                            c.line(ui.canvas.Pt.new(x0, cy), ui.canvas.Pt.new(fill_x, cy), fill)
+                        }
+                    })
+                }
             })
             v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> {
                 match ev.kind {
@@ -389,7 +465,7 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
                 v.text("app_title", "Killcam", title_st)
                 draw_status_chip(s, mut v, p)
                 let record_msg = if s.status.recording_enabled { Msg.AskStopRecording } else { Msg.StartRecording }
-                ui.kit.switch_compact(mut v, "record_switch", "Record", s.status.recording_enabled, record_msg, .Dark)
+                draw_record_switch(mut v, s.status.recording_enabled, record_msg, p)
                 v.space()
                 ui.kit.icon_button(mut v, "close_window", "Close", "xmark", .Sm, .Ghost, .Dark, Msg.CloseWindow)
             }
@@ -417,6 +493,7 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
         }
         draw_confirm_overlays(s, mut v, p)
         draw_toast(s, mut v, p)
+        draw_tooltip(s, mut v, p)
     }
 }
 
@@ -436,6 +513,7 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net,
         let _ = killcam.rpc.call(killcam.rpc.request("ui_closed"))
     }
     let s = AppState {}
+    update_now(mut s)
     if killcam.rpc.call(killcam.rpc.request("status")) is .Err(_) {
         killcam.platform.launch_daemon()
         let tries: u64 = 0

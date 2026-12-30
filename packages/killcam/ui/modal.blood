@@ -149,10 +149,9 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
                 }
                 v.row("header", ui.Box { w: .Fill, h: .Fixed(MODAL_HEADER_H), gap: 10.0, align: .Center }) { mut v =>
                     let title_text = if s.title.is_empty() { clip.id.clone() } else { s.title.clone() }
-                    let game = if s.game.is_empty() { clip.id.clone() } else { s.game.clone() }
                     v.col("title_col", ui.Box { w: .Fill, gap: 1.0, justify: .Center }, |mut v| {
                         v.text_box("title", title_text, .Fill, .Hug, title_st)
-                        v.text_box("meta", "${game}  ${format_clip_date(clip.created_at.clone())}", .Fill, .Hug, meta_st)
+                        draw_relative_date(mut v, "meta", clip.created_at.clone(), s.now_epoch, s.local_offset_secs, meta_st)
                     })
                     small_secondary_button(mut v, "prev_clip", "Previous", Msg.PrevClip, !has_prev)
                     small_secondary_button(mut v, "next_clip", "Next", Msg.NextClip, !has_next)

@@ -60,6 +60,19 @@ fn small_danger_button_fill(mut v: ui.View<Msg>, key: str, label: str, move msg:
     ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: .Danger, size: .Sm, disabled, fill: true }, .Dark, msg)
 }
 
+fn draw_relative_date(mut v: ui.View<Msg>, key: str, iso: str, now_epoch: i64, offset_secs: i64, style: ui.StyleId) {
+    let label = format_clip_relative(iso.clone(), now_epoch, offset_secs)
+    let exact = format_clip_exact(iso, offset_secs)
+    v.text_box(key, label, .Fill, .Hug, style)
+    v.on_input(|move ev: ui.InputEvent| -> ui.Reply<Msg> {
+        match ev.kind {
+            .Move => .Send(Msg.ShowTooltip(exact.clone(), ev.rect.x, ev.rect.y + ev.rect.h + 6.0)),
+            .Leave => .Send(Msg.HideTooltip),
+            _ => .Pass
+        }
+    })
+}
+
 fn draw_play_pause_glyph(mut c: ui.canvas.Ctx, side: f32, playing: bool, ink: ui.Color) {
     let center = side * 0.5
     if playing {
