@@ -172,8 +172,13 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, t: 
                                 v.text("trim_start_time", "Start ${killcam.core.format_timestamp(s.trim_start_sec)}", muted_st)
                                 v.text("trim_end_time", "End ${killcam.core.format_timestamp(s.trim_end_sec)}", muted_st)
                                 v.space()
-                                small_ghost_button(mut v, "reset_trim", "Reset", Msg.ResetTrim, false)
-                                small_primary_button(mut v, "trim", "Trim clip", Msg.TrimClip, !trim_is_valid(s))
+                                if !s.status.trimming_clip_id.is_empty() && s.status.trimming_clip_id == s.modal_id {
+                                    ui.kit.spinner(mut v, "trim_spinner", 14.0, t.muted)
+                                    v.text("trimming_label", "Trimming...", muted_st)
+                                } else {
+                                    small_ghost_button(mut v, "reset_trim", "Reset", Msg.ResetTrim, false)
+                                    small_primary_button(mut v, "trim", "Trim clip", Msg.TrimClip, !trim_is_valid(s))
+                                }
                             }
                         }
                     }

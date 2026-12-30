@@ -77,11 +77,25 @@ pub fn recorder_alive(pid: u32) -> bool needs { std.sys.Process } {
     try { std.sys.Process.kill(pid.to_u64(), 0)?; true } catch { std.os.Errno { code } => code != std.os.ESRCH }
 }
 
-pub fn recorder_stop(pid: u32) needs { std.sys.Process, std.sys.Clock } {
+pub fn recorder_terminate(pid: u32) needs { std.sys.Process } {
     if pid == 0 || !recorder_alive(pid) {
         return
     }
     let _ = try { std.sys.Process.kill(pid.to_u64(), 15)?; true } catch { std.os.Errno { .. } => false }
+}
+
+pub fn recorder_force_kill(pid: u32) needs { std.sys.Process } {
+    if pid == 0 || !recorder_alive(pid) {
+        return
+    }
+    let _ = try { std.sys.Process.kill(pid.to_u64(), 9)?; true } catch { std.os.Errno { .. } => false }
+}
+
+pub fn recorder_stop(pid: u32) needs { std.sys.Process, std.sys.Clock } {
+    if pid == 0 || !recorder_alive(pid) {
+        return
+    }
+    recorder_terminate(pid)
     let waited: i64 = 0
     while waited < 3000 {
         if !recorder_alive(pid) {
@@ -90,7 +104,7 @@ pub fn recorder_stop(pid: u32) needs { std.sys.Process, std.sys.Clock } {
         std.time.sleep(std.time.millis(100))
         waited += 100
     }
-    let _ = try { std.sys.Process.kill(pid.to_u64(), 9)?; true } catch { std.os.Errno { .. } => false }
+    recorder_force_kill(pid)
 }
 
 pub fn media_files_in(dir: str) -> Set<str> needs { std.sys.Fs } {

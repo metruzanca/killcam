@@ -303,10 +303,18 @@ fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net
                 if st is .Some(v) {
                     let next_id = v.last_clip_id.clone()
                     let previous_present = s.status.present_seq
+                    let was_trimming = !s.status.trimming_clip_id.is_empty()
                     s.status = v
                     if was_up && s.status.present_seq != previous_present {
                         s.present_pending = true
                         s.present_token = s.status.activation_token.clone()
+                    }
+                    if was_up && was_trimming && s.status.trimming_clip_id.is_empty() {
+                        if s.status.last_clip_error.is_empty() {
+                            set_message(mut s, "Trim created")
+                        } else {
+                            set_error(mut s, s.status.last_clip_error.clone())
+                        }
                     }
                     if was_up && !next_id.is_empty() && next_id != s.last_seen_clip_id {
                         set_message(mut s, "Clip saved")
@@ -593,7 +601,10 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .CancelStopRecording => s.recording_confirm = false
         .ConfirmStopRecording => {
             s.recording_confirm = false
-            simple_rpc(mut s, killcam.rpc.request("stop_recording"), "Recording stopped")
+            match killcam.rpc.call(killcam.rpc.request("stop_recording")) {
+                .Ok(resp) => if !resp.ok { set_error(mut s, resp.error) } else { set_message(mut s, "") }
+                .Err(err) => set_error(mut s, err)
+            }
             refresh_clips(mut s)
         }
         .StartRecording => {
@@ -665,7 +676,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             match killcam.rpc.call(req) {
                 .Ok(resp) => {
                     if resp.ok {
-                        set_message(mut s, "Trim created")
+                        set_message(mut s, "Trimming clip...")
                     } else {
                         set_error(mut s, resp.error)
                     }
@@ -673,10 +684,6 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
                 .Err(err) => set_error(mut s, err)
             }
             refresh_clips(mut s)
-            let dur = modal_duration(s)
-            s.trim_start_sec = 0.0
-            s.trim_end_sec = dur
-            s.trim_drag_mode = 0
         }
         .Restore(file) => {
             let req = killcam.rpc.RpcRequest { method: "restore_version".clone(), id_arg: s.modal_id.clone(), file }

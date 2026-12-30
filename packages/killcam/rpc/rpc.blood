@@ -7,7 +7,9 @@ pub struct Status {
     pub healthy: bool = false
     pub recording: bool = false
     pub recording_enabled: bool = true
+    pub stopping: bool = false
     pub saving: bool = false
+    pub trimming_clip_id: str = ""
     pub error: str = ""
     pub last_clip_id: str = ""
     pub last_clip_error: str = ""

@@ -64,9 +64,23 @@ done
 
 "$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["healthy"] and d["recording"] and d["recording_enabled"], d'
 "$CTL" stop-recording
-"$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["recording"] and not d["recording_enabled"], d'
+i=0
+while [ "$i" -lt 100 ]; do
+  stopping="$("$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); print(1 if d["stopping"] else 0)')"
+  [ "$stopping" = 0 ] && break
+  sleep 0.1
+  i=$((i + 1))
+done
+"$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["recording"] and not d["recording_enabled"] and not d["stopping"], d'
 "$CTL" start-recording
-"$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["healthy"] and d["recording"] and d["recording_enabled"], d'
+i=0
+while [ "$i" -lt 100 ]; do
+  recording="$("$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); print(1 if d["recording"] and not d["stopping"] else 0)')"
+  [ "$recording" = 1 ] && break
+  sleep 0.1
+  i=$((i + 1))
+done
+"$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["healthy"] and d["recording"] and d["recording_enabled"] and not d["stopping"], d'
 "$CTL" save
 "$CTL" save
 i=0
@@ -83,8 +97,15 @@ id="$("$CTL" list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["
   python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["title"]=="My Clip" and d["game"]=="Helldivers 2" and d["tags"]==["fun","coop"] and d["active_file"]=="My-Clip.mp4", d'
 test -f "$HOME/Videos/Outtakes/My-Clip.mp4"
 test ! -e "$HOME/Videos/Outtakes/${id}.mp4"
-"$CTL" trim "$id" 0.5 1.5 |
-  python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["active_file"]=="My-Clip_v2.mp4" and len(d["versions"])==2 and 0.8<d["duration"]<1.2, d'
+"$CTL" trim "$id" 0.5 1.5 >/dev/null
+i=0
+while [ "$i" -lt 150 ]; do
+  trimmed="$("$CTL" list | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(1 if d["active_file"]=="My-Clip_v2.mp4" and len(d["versions"])==2 else 0)')"
+  [ "$trimmed" = 1 ] && break
+  sleep 0.1
+  i=$((i + 1))
+done
+"$CTL" list | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["active_file"]=="My-Clip_v2.mp4" and len(d["versions"])==2 and 0.8<d["duration"]<1.2, d'
 "$CTL" mute "$id" "Mic, Discord" |
   python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["muted_tracks"]==["Mic"], d'
 "$CTL" list |

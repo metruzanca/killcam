@@ -18,6 +18,7 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
         reap_ui(mut d)
         reap_saves(mut d)
         reap_uploads(mut d)
+        reap_trims(mut d)
         check_recorder(mut d)
         if killcam.platform.poll_hotkey(input_fds, d.cfg.hotkey.key.clone()) {
             let _ = trigger_save(mut d)
@@ -57,7 +58,9 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
             killcam.platform.tray_set_saving(saving)
             d.tray_saving = saving
         }
-        let detail = if !d.recording_enabled {
+        let detail = if d.recording_stopping {
+            "Stopping recorder...".clone()
+        } else if !d.recording_enabled {
             "Recording stopped".clone()
         } else if !d.recorder_error.is_empty() {
             "Recorder error: ${d.recorder_error}"
@@ -102,6 +105,8 @@ pub fn main() -> u8 {
     let is_save_worker = false
     let share_job = ""
     let is_share_worker = false
+    let trim_job = ""
+    let is_trim_worker = false
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() >= 2u64 && args[0] == "--save-clip" {
@@ -112,6 +117,10 @@ pub fn main() -> u8 {
             share_job = args[1].clone()
             is_share_worker = true
         }
+        if args.len() >= 2u64 && args[0] == "--trim-clip" {
+            trim_job = args[1].clone()
+            is_trim_worker = true
+        }
     }
     if is_save_worker {
         provide { std.sys.Host } {
@@ -121,6 +130,11 @@ pub fn main() -> u8 {
     if is_share_worker {
         provide { http.Client.Host } {
             return run_share_child(share_job)
+        }
+    }
+    if is_trim_worker {
+        provide { std.sys.Host } {
+            return run_trim_child(trim_job)
         }
     }
     provide { http.Client.Host, killcam.platform.Tray } {

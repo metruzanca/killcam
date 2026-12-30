@@ -254,6 +254,8 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
                 v.text("app_title", "Killcam", title_st)
                 let status_text = if !s.status.error.is_empty() {
                     "Recorder error: ${s.status.error}"
+                } else if s.status.stopping {
+                    "Stopping..."
                 } else if !s.status.recording_enabled {
                     "Recording stopped"
                 } else if s.status.saving {
@@ -273,12 +275,17 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
                     ui.kit.segments(mut v, "nav", ["Clips", "Settings"], s.page, 190.0, .Dark, |ix| Msg.Page(ix))
                     v.space()
                     ghost_button(mut v, "refresh", "Refresh", Msg.Reload, false)
-                    if s.status.recording_enabled {
+                    if s.status.stopping {
+                        v.row("stopping_indicator", ui.Box { h: .Fixed { pt: 32.0 }, gap: 6.0, align: .Center }, |mut v| {
+                            ui.kit.spinner(mut v, "stop_recording_spinner", 14.0, t.muted)
+                            v.text("stopping_text", "Stopping...", muted_st)
+                        })
+                    } else if s.status.recording_enabled {
                         ghost_button(mut v, "stop_recording", "Stop recording", Msg.AskStopRecording, false)
                     } else {
                         primary_button(mut v, "start_recording", "Start recording", Msg.StartRecording, false)
                     }
-                    primary_button(mut v, "save_clip", "Save clip", Msg.SaveClip, !s.status.recording_enabled)
+                    primary_button(mut v, "save_clip", "Save clip", Msg.SaveClip, !s.status.recording_enabled || s.status.stopping)
                 }
                 if !s.error.is_empty() {
                     v.text("error_banner", "Error: ${s.error}", error_st)
