@@ -146,6 +146,9 @@ static uint32_t g_frame_w = 0, g_frame_h = 0;
 static int g_playing = 0;
 static int g_eos = 0;
 static int g_preroll_consumed = 0;
+static int g_loop_enabled = 0;
+static uint64_t g_loop_start_ms = 0;
+static uint64_t g_loop_end_ms = 0;
 static int g_mix_idx = -1;
 static int g_mic_idx = -1;
 static int g_game_idx = -1;
@@ -292,6 +295,9 @@ int32_t killcam_video_open(const uint8_t *path, size_t len) {
     g_playing = 0;
     g_eos = 0;
     g_preroll_consumed = 0;
+    g_loop_enabled = 0;
+    g_loop_start_ms = 0;
+    g_loop_end_ms = 0;
     clear_pending();
     gst_element_set_state(g_pipeline, GST_STATE_PAUSED);
     gst_element_get_state(g_pipeline, NULL, NULL, 2 * GST_SECOND);
@@ -308,6 +314,12 @@ void killcam_video_set_audio_state(int32_t mix_idx, int32_t mic_idx, int32_t gam
     g_mute_game = mute_game ? 1 : 0;
     g_mute_discord = mute_discord ? 1 : 0;
     apply_audio_mix();
+}
+
+void killcam_video_set_loop(int32_t enabled, uint64_t start_ms, uint64_t end_ms) {
+    g_loop_enabled = enabled != 0 && end_ms > start_ms;
+    g_loop_start_ms = start_ms;
+    g_loop_end_ms = end_ms;
 }
 
 void killcam_video_close(void) {
@@ -329,6 +341,9 @@ void killcam_video_close(void) {
     g_playing = 0;
     g_eos = 0;
     g_preroll_consumed = 0;
+    g_loop_enabled = 0;
+    g_loop_start_ms = 0;
+    g_loop_end_ms = 0;
     g_frame_w = 0;
     g_frame_h = 0;
 }
@@ -336,17 +351,27 @@ void killcam_video_close(void) {
 void killcam_video_play(void) {
     if (!g_pipeline) return;
     gboolean at_end = g_eos != 0;
+    uint64_t restart_ms = 0;
     if (!at_end) {
         gint64 pos = 0, dur = 0;
-        if (gst_element_query_position(g_pipeline, GST_FORMAT_TIME, &pos)
+        if (g_loop_enabled && g_loop_end_ms > 0u) {
+            restart_ms = g_loop_start_ms;
+            if (gst_element_query_position(g_pipeline, GST_FORMAT_TIME, &pos)
+                && pos >= (gint64)g_loop_end_ms * GST_MSECOND - 20 * GST_MSECOND) {
+                at_end = TRUE;
+            }
+        } else if (gst_element_query_position(g_pipeline, GST_FORMAT_TIME, &pos)
             && gst_element_query_duration(g_pipeline, GST_FORMAT_TIME, &dur)
             && dur > 0 && pos >= dur - 50 * GST_MSECOND) {
             at_end = TRUE;
         }
+    } else if (g_loop_enabled) {
+        restart_ms = g_loop_start_ms;
     }
     if (at_end) {
         (void)gst_element_seek_simple(g_pipeline, GST_FORMAT_TIME,
-                                      (GstSeekFlags)(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE), 0);
+                                      (GstSeekFlags)(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
+                                      (gint64)(restart_ms * GST_MSECOND));
         clear_pending();
         g_preroll_consumed = 0;
     }
@@ -405,10 +430,30 @@ uint64_t killcam_video_frame_height(void) {
 int64_t killcam_video_poll_frame(uint8_t *out, size_t cap) {
     if (!g_pipeline || !g_sink) return 0;
     if (g_pending_len == 0) {
+        if (g_playing && g_loop_enabled && g_loop_end_ms > 0u) {
+            gint64 pos = 0;
+            if (gst_element_query_position(g_pipeline, GST_FORMAT_TIME, &pos)
+                && pos >= (gint64)g_loop_end_ms * GST_MSECOND - 5 * GST_MSECOND) {
+                (void)gst_element_seek_simple(g_pipeline, GST_FORMAT_TIME,
+                                              (GstSeekFlags)(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
+                                              (gint64)(g_loop_start_ms * GST_MSECOND));
+                clear_pending();
+                g_preroll_consumed = 0;
+                return 0;
+            }
+        }
         GstSample *sample = NULL;
         if (g_playing) {
             sample = gst_app_sink_try_pull_sample(GST_APP_SINK(g_sink), 0);
             if (!sample && gst_app_sink_is_eos(GST_APP_SINK(g_sink))) {
+                if (g_loop_enabled) {
+                    (void)gst_element_seek_simple(g_pipeline, GST_FORMAT_TIME,
+                                                  (GstSeekFlags)(GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE),
+                                                  (gint64)(g_loop_start_ms * GST_MSECOND));
+                    clear_pending();
+                    g_preroll_consumed = 0;
+                    return 0;
+                }
                 g_playing = 0;
                 g_eos = 1;
             }

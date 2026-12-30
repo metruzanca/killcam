@@ -99,12 +99,14 @@ fn step_video(mut s: AppState, mut sh: ui.Window) needs { ui.WindowHost, killcam
         s.trim_start_sec = 0.0
         s.trim_end_sec = clip.duration
         s.trim_drag_mode = 0
+        s.trim_drag_offset = 0.0
         if !active.is_empty() {
             if killcam.platform.video_open(active.clone()) {
                 let dur = killcam.platform.video_duration_ms()
                 if dur > 0 {
                     s.video_duration_ms = dur
                 }
+                apply_video_loop(s)
                 apply_audio_mutes(s, clip.clone())
                 killcam.platform.video_play()
                 s.video_playing = true

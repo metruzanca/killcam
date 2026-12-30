@@ -57,6 +57,7 @@ pub extern service Video {
     fn frame_height() -> u64 = "killcam_video_frame_height"
     fn poll_frame(mut out: [u8]) -> i64 = "killcam_video_poll_frame"
     fn set_audio_state(mix_idx: i32, mic_idx: i32, game_idx: i32, discord_idx: i32, mute_mic: i32, mute_game: i32, mute_discord: i32) = "killcam_video_set_audio_state"
+    fn set_loop(enabled: i32, start_ms: u64, end_ms: u64) = "killcam_video_set_loop"
 }
 
 pub fn video_open(path: str) -> bool needs { Video } {
@@ -110,4 +111,8 @@ pub fn video_poll_frame(mut frame: Vec<u8>) -> i64 needs { Video } {
 
 pub fn video_set_audio_state(mix_idx: i32, mic_idx: i32, game_idx: i32, discord_idx: i32, mute_mic: i32, mute_game: i32, mute_discord: i32) needs { Video } {
     Video.set_audio_state(mix_idx, mic_idx, game_idx, discord_idx, mute_mic, mute_game, mute_discord)
+}
+
+pub fn video_set_loop(enabled: bool, start_ms: u64, end_ms: u64) needs { Video } {
+    Video.set_loop(if enabled { 1i32 } else { 0i32 }, start_ms, end_ms)
 }

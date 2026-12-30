@@ -103,6 +103,7 @@ struct AppState {
     trim_start_sec: f64 = 0.0
     trim_end_sec: f64 = 0.0
     trim_drag_mode: u8 = 0
+    trim_drag_offset: f32 = 0.0
     share_preset: u64 = 0
     share_select_open: bool = false
     modal_confirm_delete: bool = false
@@ -398,6 +399,29 @@ fn save_muted_tracks(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys
     }
 }
 
+fn trim_start_ms_of(s: AppState) -> u64 {
+    if s.trim_start_sec > 0.0 { (s.trim_start_sec * 1000.0).to_u64() } else { 0u64 }
+}
+
+fn trim_end_preview_ms_of(s: AppState) -> u64 {
+    let end_ms = if s.trim_end_sec > 0.0 { (s.trim_end_sec * 1000.0).to_u64() } else { 0u64 }
+    let start_ms = trim_start_ms_of(s)
+    let target = if end_ms > 10u64 { end_ms - 10u64 } else { 0u64 }
+    if target < start_ms { start_ms } else { target }
+}
+
+fn apply_video_loop(s: AppState) needs { killcam.platform.Video } {
+    let start_ms = trim_start_ms_of(s)
+    let end_ms = if s.trim_end_sec > 0.0 {
+        (s.trim_end_sec * 1000.0).to_u64()
+    } else if s.video_duration_ms > 0 {
+        s.video_duration_ms.to_u64()
+    } else {
+        0u64
+    }
+    killcam.platform.video_set_loop(end_ms > start_ms, start_ms, end_ms)
+}
+
 fn open_modal(mut s: AppState, id: str) {
     match clip_by_id(s, id.clone()) {
         .Some(clip) => {
@@ -408,6 +432,7 @@ fn open_modal(mut s: AppState, id: str) {
             s.trim_start_sec = 0.0
             s.trim_end_sec = clip.duration
             s.trim_drag_mode = 0
+            s.trim_drag_offset = 0.0
             s.share_preset = 0
             s.share_select_open = false
             s.modal_confirm_delete = false
@@ -601,12 +626,14 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         }
         .TimelineDown(ratio) => handle_timeline_down(mut s, ratio)
         .TimelineMove(ratio) => handle_timeline_move(mut s, ratio)
-        .TimelineUp => s.trim_drag_mode = 0
+        .TimelineUp => handle_timeline_up(mut s)
         .ResetTrim => {
             let dur = modal_duration(s)
             s.trim_start_sec = 0.0
             s.trim_end_sec = dur
             s.trim_drag_mode = 0
+            s.trim_drag_offset = 0.0
+            apply_video_loop(s)
         }
         .TrimClip => {
             if !trim_is_valid(s) {
@@ -763,4 +790,22 @@ test "timeline hit testing picks nearest handle" {
     assert timeline_pick_mode(0.97, 0.0, 1.0, 0.04) == 3u8
     assert timeline_pick_mode(0.5, 0.0, 1.0, 0.04) == 1u8
     assert timeline_pick_mode(0.98, 0.96, 0.99, 0.04) == 3u8
+}
+
+test "timeline pointer ratio accounts for track insets" {
+    let ev = ui.DragEvent {
+        kind: ui.DragKind.Start
+        x: 216.0
+        y: 0.0
+        start_x: 216.0
+        start_y: 0.0
+        dx: 0.0
+        dy: 0.0
+        rect: ui.Rect.new(16.0, 0.0, 400.0, 54.0)
+    }
+    let center = timeline_pointer_ratio(ev)
+    assert center > 0.499 && center < 0.501
+    let right = ui.DragEvent { x: 400.0, ..ev }
+    let r = timeline_pointer_ratio(right)
+    assert r > 0.999 && r < 1.001
 }

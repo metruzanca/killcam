@@ -31,6 +31,26 @@ fn ratio_to_seconds(ratio: f32, duration: f64) -> f64 {
     timeline_clamp_ratio(ratio).to_f64() * duration
 }
 
+fn timeline_pointer_ratio(ev: ui.DragEvent) -> f32 {
+    let usable = ev.rect.w - TIMELINE_INSET * 2.0
+    if usable <= 0.0 {
+        return 0.0
+    }
+    (ev.x - ev.rect.x - TIMELINE_INSET) / usable
+}
+
+fn preview_trim_start(mut s: AppState) needs { killcam.platform.Video } {
+    let target = trim_start_ms_of(s)
+    killcam.platform.video_seek_ms(target)
+    s.video_pos_ms = target.to_i64()
+}
+
+fn preview_trim_end(mut s: AppState) needs { killcam.platform.Video } {
+    let target = trim_end_preview_ms_of(s)
+    killcam.platform.video_seek_ms(target)
+    s.video_pos_ms = target.to_i64()
+}
+
 fn handle_timeline_down(mut s: AppState, ratio: f32) needs { killcam.platform.Video } {
     let dur = modal_duration(s)
     if dur <= 0.0 { return }
@@ -38,22 +58,21 @@ fn handle_timeline_down(mut s: AppState, ratio: f32) needs { killcam.platform.Vi
     let end_ratio = (s.trim_end_sec / dur).to_f32()
     let mode = timeline_pick_mode(ratio, start_ratio, end_ratio, TRIM_HANDLE_HIT)
     s.trim_drag_mode = mode
+    s.trim_drag_offset = 0.0
     if mode == 1 {
         let secs = ratio_to_seconds(ratio, dur)
         killcam.platform.video_seek_ms((secs * 1000.0).to_u64())
         s.video_pos_ms = (secs * 1000.0).to_i64()
     } else if mode == 2 {
-        let secs = ratio_to_seconds(ratio, dur)
-        s.trim_start_sec = killcam.core.clamp_trim_start(secs, s.trim_end_sec, dur)
-        let target = if s.trim_start_sec > 0.0 { (s.trim_start_sec * 1000.0).to_u64() } else { 0u64 }
-        killcam.platform.video_seek_ms(target)
-        s.video_pos_ms = target.to_i64()
+        s.trim_drag_offset = ratio - start_ratio
+        s.video_playing = false
+        killcam.platform.video_pause()
+        preview_trim_start(mut s)
     } else {
-        let secs = ratio_to_seconds(ratio, dur)
-        s.trim_end_sec = killcam.core.clamp_trim_end(secs, s.trim_start_sec, dur)
-        let target = (s.trim_end_sec * 1000.0).to_u64()
-        killcam.platform.video_seek_ms(target)
-        s.video_pos_ms = target.to_i64()
+        s.trim_drag_offset = ratio - end_ratio
+        s.video_playing = false
+        killcam.platform.video_pause()
+        preview_trim_end(mut s)
     }
 }
 
@@ -65,15 +84,31 @@ fn handle_timeline_move(mut s: AppState, ratio: f32) needs { killcam.platform.Vi
         killcam.platform.video_seek_ms((secs * 1000.0).to_u64())
         s.video_pos_ms = (secs * 1000.0).to_i64()
     } else if s.trim_drag_mode == 2 {
-        let secs = ratio_to_seconds(ratio, dur)
+        let adjusted = timeline_clamp_ratio(ratio - s.trim_drag_offset)
+        let secs = ratio_to_seconds(adjusted, dur)
         s.trim_start_sec = killcam.core.clamp_trim_start(secs, s.trim_end_sec, dur)
-        killcam.platform.video_seek_ms((s.trim_start_sec * 1000.0).to_u64())
-        s.video_pos_ms = (s.trim_start_sec * 1000.0).to_i64()
+        apply_video_loop(s)
+        preview_trim_start(mut s)
     } else if s.trim_drag_mode == 3 {
-        let secs = ratio_to_seconds(ratio, dur)
+        let adjusted = timeline_clamp_ratio(ratio - s.trim_drag_offset)
+        let secs = ratio_to_seconds(adjusted, dur)
         s.trim_end_sec = killcam.core.clamp_trim_end(secs, s.trim_start_sec, dur)
-        killcam.platform.video_seek_ms((s.trim_end_sec * 1000.0).to_u64())
-        s.video_pos_ms = (s.trim_end_sec * 1000.0).to_i64()
+        apply_video_loop(s)
+        preview_trim_end(mut s)
+    }
+}
+
+fn handle_timeline_up(mut s: AppState) needs { killcam.platform.Video } {
+    let mode = s.trim_drag_mode
+    s.trim_drag_mode = 0
+    s.trim_drag_offset = 0.0
+    if mode == 2 || mode == 3 {
+        apply_video_loop(s)
+        let start = trim_start_ms_of(s)
+        killcam.platform.video_seek_ms(start)
+        s.video_pos_ms = start.to_i64()
+        killcam.platform.video_play()
+        s.video_playing = true
     }
 }
 
@@ -103,9 +138,10 @@ fn draw_timeline(s: AppState, mut v: ui.View<Msg>, t: ui.Theme, width: f32) {
         }
     })
     v.on_drag(|ev: ui.DragEvent| -> Option<Msg> {
+        let ratio = timeline_pointer_ratio(ev)
         match ev.kind {
-            .Start => .Some(Msg.TimelineDown(ev.ratio_x()))
-            .Move => .Some(Msg.TimelineMove(ev.ratio_x()))
+            .Start => .Some(Msg.TimelineDown(ratio))
+            .Move => .Some(Msg.TimelineMove(ratio))
             .End | .Cancel => .Some(Msg.TimelineUp)
         }
     })
