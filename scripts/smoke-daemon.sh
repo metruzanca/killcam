@@ -6,6 +6,23 @@ CTL="${1:?usage: smoke-daemon.sh <killcamctl> <killcamd>}"
 DAEMON="${2:?usage: smoke-daemon.sh <killcamctl> <killcamd>}"
 command -v ffmpeg >/dev/null || { echo "smoke: ffmpeg is required"; exit 0; }
 command -v ffprobe >/dev/null || { echo "smoke: ffprobe is required"; exit 0; }
+REAL_FFMPEG="$(command -v ffmpeg)"
+case "$REAL_FFMPEG" in
+  */shims/ffmpeg)
+    old_ifs=$IFS
+    IFS=:
+    for dir in $PATH; do
+      case "$dir" in
+        */shims) continue ;;
+      esac
+      if [ -x "$dir/ffmpeg" ]; then
+        REAL_FFMPEG="$dir/ffmpeg"
+        break
+      fi
+    done
+    IFS=$old_ifs
+    ;;
+esac
 
 root="$(mktemp -d "${TMPDIR:-/tmp}/killcam-smoke.XXXXXX")"
 daemon_pid=""
@@ -30,7 +47,7 @@ case "$1" in
   --list-audio-devices) echo "mic|Built-in Microphone"; exit 0;;
   --list-application-audio) echo "discord"; exit 0;;
 esac
-trap 'exit 0' TERM INT
+trap '' TERM INT
 while true; do sleep 1; done
 SH
 cat > "$root/bin/gsr-cli" <<'SH'
@@ -41,6 +58,13 @@ SH
 cat > "$root/bin/pw-play" <<'SH'
 #!/bin/sh
 exit 0
+SH
+cat > "$root/bin/ffmpeg" <<SH
+#!/bin/sh
+if [ -f "$root/trim-gate" ]; then
+  sleep 2
+fi
+exec "$REAL_FFMPEG" "\$@"
 SH
 chmod +x "$root/bin"/*
 
@@ -63,7 +87,16 @@ while [ "$i" -lt 50 ]; do
 done
 
 "$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["healthy"] and d["recording"] and d["recording_enabled"], d'
-"$CTL" stop-recording
+python3 - "$CTL" <<'PY'
+import json, subprocess, sys, time
+ctl = sys.argv[1]
+start = time.monotonic()
+subprocess.run([ctl, "stop-recording"], check=True, stdout=subprocess.DEVNULL)
+elapsed = time.monotonic() - start
+assert elapsed < 0.5, f"stop-recording blocked for {elapsed:.2f}s"
+status = json.loads(subprocess.check_output([ctl, "status"]))
+assert status["stopping"], status
+PY
 i=0
 while [ "$i" -lt 100 ]; do
   stopping="$("$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); print(1 if d["stopping"] else 0)')"
@@ -97,7 +130,17 @@ id="$("$CTL" list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["
   python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["title"]=="My Clip" and d["game"]=="Helldivers 2" and d["tags"]==["fun","coop"] and d["active_file"]=="My-Clip.mp4", d'
 test -f "$HOME/Videos/Outtakes/My-Clip.mp4"
 test ! -e "$HOME/Videos/Outtakes/${id}.mp4"
-"$CTL" trim "$id" 0.5 1.5 >/dev/null
+: > "$root/trim-gate"
+python3 - "$CTL" "$id" <<'PY'
+import json, subprocess, sys, time
+ctl, clip_id = sys.argv[1], sys.argv[2]
+start = time.monotonic()
+subprocess.run([ctl, "trim", clip_id, "0.5", "1.5"], check=True, stdout=subprocess.DEVNULL)
+elapsed = time.monotonic() - start
+assert elapsed < 0.5, f"trim_clip blocked for {elapsed:.2f}s"
+status = json.loads(subprocess.check_output([ctl, "status"]))
+assert status["trimming_clip_id"] == clip_id, status
+PY
 i=0
 while [ "$i" -lt 150 ]; do
   trimmed="$("$CTL" list | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; print(1 if d["active_file"]=="My-Clip_v2.mp4" and len(d["versions"])==2 else 0)')"
@@ -106,6 +149,7 @@ while [ "$i" -lt 150 ]; do
   i=$((i + 1))
 done
 "$CTL" list | python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["active_file"]=="My-Clip_v2.mp4" and len(d["versions"])==2 and 0.8<d["duration"]<1.2, d'
+rm -f "$root/trim-gate"
 "$CTL" mute "$id" "Mic, Discord" |
   python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["muted_tracks"]==["Mic"], d'
 "$CTL" list |
