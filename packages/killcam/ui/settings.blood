@@ -21,12 +21,6 @@ fn draw_settings_page(s: AppState, mut v: ui.View<Msg>, p: Palette) {
         v.col("settings_header_center", ui.Box { w: .Fill, h: .Hug, align: .Center }, |mut v| {
             v.row("settings_header", ui.Box { w: .Fixed { pt: content_w }, gap: SPACE_SM, align: .Center }) { mut v =>
                 v.text("settings_title", "Settings", heading_st)
-                if s.settings_dirty {
-                    ui.kit.badge(mut v, "dirty", "Unsaved changes", .Warn, .Dark)
-                }
-                v.space()
-                ghost_button(mut v, "reload_settings", "Reload", Msg.ReloadSettings, false)
-                primary_button(mut v, "save_settings", "Save settings", Msg.SaveSettings, !s.settings_dirty)
             }
         })
         v.scroll("settings_scroll", ui.Box { w: .Fill, h: .Fill }, |mut v| {

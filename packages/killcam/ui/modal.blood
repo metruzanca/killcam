@@ -86,7 +86,7 @@ fn draw_modal_share(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipVie
 
 fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: Palette) {
     let vw = v.width()
-    let vh = v.height()
+    let vh = std.f32.max(v.height() - TOPBAR_TOTAL_H, 360.0)
     let panel_h = std.f32.max(vh - MODAL_MARGIN * 2.0, 360.0)
     let panel_inner_h = panel_h - MODAL_PAD * 2.0
     let body_h = std.f32.max(panel_inner_h - MODAL_HEADER_H - MODAL_GAP, 200.0)
@@ -122,6 +122,13 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
     let time_st = time_style(mut v, p)
     let time_small_st = time_small_style(mut v, p)
     let has_upload = existing_share(clip.clone()) is .Some(_)
+    let region_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("modal_region", ui.Box {
+        w: .Fill
+        h: .Fill
+        style: region_st
+        pad: ui.Insets { left: 0.0, top: TOPBAR_TOTAL_H, right: 0.0, bottom: 0.0 }
+    }, |mut v| {
     v.stack("modal_overlay", ui.Box { w: .Fill, h: .Fill, style: stack_st }, |mut v| {
         v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
         v.on_click(Msg.CloseModal)
@@ -198,7 +205,6 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
                                 labeled_field(mut v, FIELD_GAME, "f_game", "Game", s.game, .Fill, label_st, p)
                                 labeled_field(mut v, FIELD_TAGS, "f_tags", "Tags (comma separated)", s.tags, .Fill, label_st, p)
                             }
-                            small_primary_button_fill(mut v, "apply", "Apply", Msg.UpdateClip, !details_dirty(s, clip.clone()))
                             ui.kit.divider_h(mut v, "d_share", .Dark)
                             draw_modal_share(s, mut v, clip.clone(), p, section_st)
                             if !has_upload {
@@ -220,6 +226,7 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
                 }
             }
         }
+    })
     })
 }
 

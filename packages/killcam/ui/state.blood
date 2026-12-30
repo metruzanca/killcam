@@ -1,5 +1,7 @@
 namespace killcam.gui
 
+pub const AUTOSAVE_DELAY_NS: u64 = 700_000_000u64
+
 @derive(Copy, Eq)
 enum Page { Clips, Settings }
 
@@ -45,12 +47,10 @@ pub const FIELD_S3_SECRET: u64 = 28u64
 enum Msg {
     Poll
     Page(Page)
-    SaveClip
     AskStopRecording
     CancelStopRecording
     ConfirmStopRecording
     StartRecording
-    Reload
     OpenClip(str)
     CloseModal
     CopyLink(str)
@@ -58,7 +58,6 @@ enum Msg {
     ConfirmCardDelete(str)
     CancelCardDelete
     SetText(u64, str)
-    UpdateClip
     TimelineDown(f32)
     TimelineMove(f32)
     TimelineUp
@@ -72,8 +71,6 @@ enum Msg {
     AskDelete
     ConfirmDelete
     CancelDelete
-    ReloadSettings
-    SaveSettings
     ToggleMic
     ToggleGame
     ToggleDiscord
@@ -135,6 +132,7 @@ struct AppState {
     trim_drag_offset: f32 = 0.0
     share_preset: u64 = 0
     share_select_open: bool = false
+    details_save_due_ns: u64 = 0
 
     // Video
     video_loaded_path: str = ""
@@ -154,6 +152,7 @@ struct AppState {
     // Settings
     settings_loaded: bool = false
     settings_dirty: bool = false
+    settings_save_due_ns: u64 = 0
     base_cfg: killcam.core.Config = killcam.core.Config {}
     fps: str = "60"
     buffer_secs: str = "120"
@@ -638,6 +637,7 @@ fn open_modal(mut s: AppState, id: str) {
             s.trim_drag_offset = 0.0
             s.share_preset = 0
             s.share_select_open = false
+            s.details_save_due_ns = 0
             s.confirm = .None
             s.video_error = ""
             s.mute_mic = clip_has_muted(clip.clone(), "Mic")
@@ -651,6 +651,7 @@ fn open_modal(mut s: AppState, id: str) {
 fn apply_settings_view(mut s: AppState, move view: killcam.rpc.SettingsView) {
     s.settings_loaded = true
     s.settings_dirty = false
+    s.settings_save_due_ns = 0
     s.base_cfg = view.config.clone()
     s.fps = "${view.config.recording.fps}"
     s.buffer_secs = "${view.config.recording.buffer_seconds}"
@@ -764,8 +765,97 @@ fn handle_set_text(mut s: AppState, id: u64, move value: str) {
         FIELD_S3_SECRET => s.s3_secret = value
         _ => ()
     }
+    let now = std.perf.now_ns()
+    if id <= FIELD_TAGS {
+        s.details_save_due_ns = now + AUTOSAVE_DELAY_NS
+    }
     if id >= FIELD_FPS && id <= FIELD_S3_SECRET {
         s.settings_dirty = true
+        s.settings_save_due_ns = now + AUTOSAVE_DELAY_NS
+    }
+}
+
+fn mark_settings_dirty(mut s: AppState) {
+    s.settings_dirty = true
+    s.settings_save_due_ns = std.perf.now_ns() + AUTOSAVE_DELAY_NS
+}
+
+fn save_settings_now(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    s.settings_save_due_ns = 0
+    match build_settings_update(s) {
+        .Ok(update) => {
+            let encoded = std.json.encode<killcam.rpc.SettingsUpdate>(update)
+            let req = killcam.rpc.RpcRequest { method: "set_settings".clone(), settings: encoded }
+            match killcam.rpc.call(req) {
+                .Ok(resp) => {
+                    if resp.ok {
+                        s.settings_dirty = false
+                        set_message(mut s, "Settings saved")
+                        load_settings(mut s)
+                    } else {
+                        s.settings_dirty = false
+                        set_error(mut s, resp.error)
+                    }
+                }
+                .Err(err) => {
+                    s.settings_dirty = false
+                    set_error(mut s, err)
+                }
+            }
+        }
+        .Err(err) => {
+            s.settings_dirty = false
+            set_error(mut s, err)
+        }
+    }
+}
+
+fn save_details_now(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    s.details_save_due_ns = 0
+    if s.modal_id.is_empty() {
+        return
+    }
+    let dirty = match modal_clip(s) {
+        .Some(clip) => details_dirty(s, clip)
+        .None => false
+    }
+    if !dirty {
+        return
+    }
+    let req = killcam.rpc.RpcRequest {
+        method: "update_clip".clone()
+        id_arg: s.modal_id.clone()
+        title: s.title.clone()
+        game: s.game.clone()
+        tags_csv: s.tags.clone()
+    }
+    match killcam.rpc.call(req) {
+        .Ok(resp) => {
+            if resp.ok {
+                set_message(mut s, "Clip updated")
+            } else {
+                set_error(mut s, resp.error)
+            }
+        }
+        .Err(err) => set_error(mut s, err)
+    }
+    refresh_clips(mut s)
+}
+
+fn flush_pending_saves(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    if s.settings_dirty {
+        save_settings_now(mut s)
+    }
+    save_details_now(mut s)
+}
+
+fn tick_autosaves(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    let now = std.perf.now_ns()
+    if s.settings_dirty && s.settings_save_due_ns != 0u64 && now >= s.settings_save_due_ns {
+        save_settings_now(mut s)
+    }
+    if s.details_save_due_ns != 0u64 && now >= s.details_save_due_ns {
+        save_details_now(mut s)
     }
 }
 
@@ -777,19 +867,6 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             if p == .Settings && !s.settings_loaded {
                 load_settings(mut s)
             }
-        }
-        .SaveClip => {
-            match killcam.rpc.call(killcam.rpc.request("save_clip")) {
-                .Ok(resp) => {
-                    if resp.ok {
-                        set_message(mut s, "Saving clip...")
-                    } else {
-                        set_error(mut s, resp.error)
-                    }
-                }
-                .Err(err) => set_error(mut s, err)
-            }
-            refresh_clips(mut s)
         }
         .AskStopRecording => s.confirm = .StopRecording
         .CancelStopRecording => s.confirm = .None
@@ -805,13 +882,17 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             simple_rpc(mut s, killcam.rpc.request("start_recording"), "Recording started")
             refresh_clips(mut s)
         }
-        .Reload => refresh_clips(mut s)
-        .OpenClip(id) => open_modal(mut s, id)
+        .OpenClip(id) => {
+            save_details_now(mut s)
+            open_modal(mut s, id)
+        }
         .CloseModal => {
+            save_details_now(mut s)
             s.modal_id = ""
             clear_modal_delete_confirm(mut s)
             s.share_select_open = false
             s.trim_drag_mode = 0
+            s.details_save_due_ns = 0
         }
         .CopyLink(url) => {
             s.clipboard_pending = .Some(url)
@@ -828,21 +909,11 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             if s.modal_id == id {
                 s.modal_id = ""
                 s.share_select_open = false
+                s.details_save_due_ns = 0
             }
             refresh_clips(mut s)
         }
         .SetText(id, value) => handle_set_text(mut s, id, move value)
-        .UpdateClip => {
-            let req = killcam.rpc.RpcRequest {
-                method: "update_clip".clone()
-                id_arg: s.modal_id.clone()
-                title: s.title.clone()
-                game: s.game.clone()
-                tags_csv: s.tags.clone()
-            }
-            simple_rpc(mut s, req, "Clip updated")
-            refresh_clips(mut s)
-        }
         .TimelineDown(ratio) => handle_timeline_down(mut s, ratio)
         .TimelineMove(ratio) => handle_timeline_move(mut s, ratio)
         .TimelineUp => handle_timeline_up(mut s)
@@ -855,6 +926,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             apply_video_loop(s)
         }
         .TrimClip => {
+            save_details_now(mut s)
             if !trim_is_valid(s) {
                 set_error(mut s, "trim range is too short")
                 return
@@ -883,6 +955,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         }
         .ToggleShareSelect => s.share_select_open = !s.share_select_open
         .ShareClip => {
+            save_details_now(mut s)
             s.share_select_open = false
             let req = killcam.rpc.RpcRequest { method: "share_clip".clone(), id_arg: s.modal_id.clone(), preset: preset_at(s.share_preset) }
             simple_rpc(mut s, req, "Upload queued")
@@ -905,52 +978,42 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             simple_rpc(mut s, req, "Clip deleted")
             s.modal_id = ""
             s.share_select_open = false
+            s.details_save_due_ns = 0
             refresh_clips(mut s)
-        }
-        .ReloadSettings => load_settings(mut s)
-        .SaveSettings => {
-            match build_settings_update(s) {
-                .Ok(update) => {
-                    let encoded = std.json.encode<killcam.rpc.SettingsUpdate>(update)
-                    let req = killcam.rpc.RpcRequest { method: "set_settings".clone(), settings: encoded }
-                    simple_rpc(mut s, req, "Settings saved")
-                    load_settings(mut s)
-                }
-                .Err(err) => set_error(mut s, err)
-            }
         }
         .ToggleMic => {
             s.base_cfg.audio.mic_enabled = !s.base_cfg.audio.mic_enabled
-            s.settings_dirty = true
+            mark_settings_dirty(mut s)
         }
         .ToggleGame => {
             s.base_cfg.audio.game_enabled = !s.base_cfg.audio.game_enabled
-            s.settings_dirty = true
+            mark_settings_dirty(mut s)
         }
         .ToggleDiscord => {
             s.base_cfg.audio.discord_enabled = !s.base_cfg.audio.discord_enabled
-            s.settings_dirty = true
+            mark_settings_dirty(mut s)
         }
         .ToggleSound => {
             s.base_cfg.sound.enabled = !s.base_cfg.sound.enabled
-            s.settings_dirty = true
+            mark_settings_dirty(mut s)
         }
         .ToggleAutostart => {
             s.base_cfg.autostart = !s.base_cfg.autostart
-            s.settings_dirty = true
+            mark_settings_dirty(mut s)
         }
         .TogglePathStyle => {
             s.base_cfg.share.s3.path_style = !s.base_cfg.share.s3.path_style
-            s.settings_dirty = true
+            mark_settings_dirty(mut s)
         }
         .ToggleAutoCopy => {
             s.base_cfg.share.auto_copy = !s.base_cfg.share.auto_copy
-            s.settings_dirty = true
+            mark_settings_dirty(mut s)
         }
         .ToastHover(hovered) => set_toast_hovered(mut s, hovered)
         .VideoTick => {
             s.ui_tick += 1
             advance_toast(mut s)
+            tick_autosaves(mut s)
             if !s.video_loaded_path.is_empty() {
                 if s.video_playing && !killcam.platform.video_is_playing() {
                     s.video_playing = false
@@ -969,12 +1032,14 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         }
         .WindowDragStart => s.move_pending = true
         .PrevClip => {
+            save_details_now(mut s)
             match adjacent_clip_id(s, -1i64) {
                 .Some(id) => open_modal(mut s, id)
                 .None => ()
             }
         }
         .NextClip => {
+            save_details_now(mut s)
             match adjacent_clip_id(s, 1i64) {
                 .Some(id) => open_modal(mut s, id)
                 .None => ()
@@ -1010,7 +1075,10 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
                 .None => ()
             }
         }
-        .CloseWindow => s.close_window = true
+        .CloseWindow => {
+            flush_pending_saves(mut s)
+            s.close_window = true
+        }
     }
 }
 
