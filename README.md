@@ -88,6 +88,7 @@ See `GLOSSARY.md` for vocabulary. Credits: the bundled game list and chime come 
 
 ```sh
 nix-shell
-mise run build-flatpak
-flatpak run io.github.metruzanca.Killcam
+mise run deploy-flatpak
 ```
+
+`deploy-flatpak` rebuilds and installs the Flatpak, restarts the app, and prints the daemon status. Use `mise run build-flatpak` to build and install without launching it.

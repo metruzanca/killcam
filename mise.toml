@@ -35,3 +35,14 @@ mise run smoke
 [tasks.install-hooks]
 description = "Enable the repository pre-commit hook"
 run = "git config core.hooksPath .githooks"
+
+[tasks.deploy-flatpak]
+description = "Build, install, and launch the Killcam Flatpak"
+run = '''
+mise run build-flatpak
+flatpak kill io.github.metruzanca.Killcam 2>/dev/null || true
+sleep 1
+nohup setsid flatpak run io.github.metruzanca.Killcam > "${TMPDIR:-/tmp}/killcam-flatpak.log" 2>&1 < /dev/null &
+sleep 4
+flatpak run --command=killcamctl io.github.metruzanca.Killcam status
+'''
