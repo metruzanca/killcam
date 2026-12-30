@@ -1,3 +1,6 @@
+[env]
+BLOOD_TOOLCHAIN = "0.0.25"
+
 [tasks.check]
 description = "Check text files, then type-check and test the Blood packages"
 run = "nix-shell --run 'sh scripts/check-text.sh && blood check && blood test'"
