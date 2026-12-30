@@ -148,6 +148,8 @@ let
     wayland
     wgpu-native
   ];
+
+  runtimeRpath = lib.makeLibraryPath runtimeLibs;
 in
 
 stdenv.mkDerivation {
@@ -203,7 +205,8 @@ stdenv.mkDerivation {
       -I${wgpu-native.dev}/include \
       $(pkg-config --cflags gstreamer-1.0 gstreamer-app-1.0 gobject-2.0 glib-2.0) \
       $(pkg-config --libs-only-L gstreamer-1.0 gstreamer-app-1.0 gobject-2.0 glib-2.0) \
-      -L${wgpu-native}/lib -Wl,-rpath,${wgpu-native}/lib -lwgpu_native \
+      -Wl,-rpath,${runtimeRpath} \
+      -L${wgpu-native}/lib -lwgpu_native \
       -L${dbus.lib}/lib -ldbus-1 \
       "\$@"
     WRAP
