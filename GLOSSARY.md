@@ -25,5 +25,6 @@
 - **Share copy**: A cached, single-audio-track MP4 produced for one share preset.
 - **Share record**: The per-clip, per-preset state stored in the sidecar with share copy path, public URL, upload status, and source file signature.
 - **Public base URL**: The configured base address that serves stored share objects to viewers.
-- **Daemon (`killcamd`)**: The background process owning the tray, recorder, hotkeys, library jobs, uploads, and D-Bus API.
-- **UI (`killcam`)**: The planned native Blood window process that presents the library, video player, trim, share, and settings.
+- **Background worker**: A detached `killcamd` process that runs a queued save, share/upload, or trim job so the daemon request loop stays responsive.
+- **Daemon (`killcamd`)**: The background process owning the tray, recorder, hotkeys, library jobs, uploads, and Unix-socket RPC API.
+- **UI (`killcam`)**: The native Blood window process that presents the library, video player, trim, share, and settings.

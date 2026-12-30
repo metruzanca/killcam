@@ -8,7 +8,7 @@ This repository replaces the Rust Outtakes implementation. On-disk formats, file
 
 Ported and tested in Blood:
 
-- `killcamd` daemon with Unix-socket JSON IPC, auto-restarting recorder supervision, concurrent background clip saves, game tag detection, `ffprobe` metadata, exact trims with NVENC then libx264 fallback, derived Mix track, thumbnails, versions, restore, delete, reveal, settings, S3 SigV4 signing and upload, sound chime, evdev hotkey polling, autostart file, and audio device/stream listing.
+- `killcamd` daemon with Unix-socket JSON IPC, auto-restarting recorder supervision, background clip saves, trims, and uploads, game tag detection, `ffprobe` metadata, exact trims with NVENC then libx264 fallback, derived Mix track, thumbnails, versions, restore, delete, reveal, settings, S3 SigV4 signing and upload, sound chime, evdev hotkey polling, autostart file, and audio device/stream listing.
 - `killcamctl` CLI for every daemon method.
 - Core domain modules with parity tests: config and secrets, sidecar library, clip naming and timestamps, tags, game list, audio track builder, ffmpeg arguments, share presets, S3 SigV4.
 - Native `pkg/ui` window (`killcam`) with a thumbnail clip grid, in-app clip modal, metadata and tag editing, always-visible draggable trim handles, versions and restore, share/upload status, delete confirmations, grouped settings cards, live 500 ms polling, and a draggable topbar that moves the window under X11 and Wayland.
@@ -21,7 +21,7 @@ Ported and tested in Blood:
 - Stop/restart recorder transitions and trim encoding run outside the UI request path so the window, preview, and audio keep responding while work completes.
 - Bare StatusNotifierItem tray icon with Open Killcam, Save clip now, Quit, live tooltip status, and a red icon while clips are saving. The tray owns app lifetime: closing the window keeps recording, reopening from the tray shows it again, and Quit closes both daemon and window.
 
-Known simplifications: trim and share media jobs run synchronously in the daemon, and `share-proxy` buffers upstream responses instead of streaming them.
+Known simplifications: `share-proxy` buffers upstream responses instead of streaming them.
 
 ## Build and run
 
@@ -29,9 +29,11 @@ Enter the development shell first (keeps Clang, wgpu-native, GStreamer, ffmpeg a
 
 ```sh
 nix-shell
-mise check      # blood check and blood test
-mise build      # bin/killcam, bin/killcamctl, bin/killcamd and bin/share-proxy
-mise smoke      # fake GSR + real ffmpeg end-to-end daemon smoke test
+mise check             # text checks, blood check and blood test
+mise build             # bin/killcam, bin/killcamctl, bin/killcamd and bin/share-proxy
+mise smoke             # fake GSR + real ffmpeg end-to-end daemon smoke test
+mise verify            # check, build, and smoke test
+mise run install-hooks # enable the repo pre-commit check hook
 ```
 
 The host needs `gpu-screen-recorder` and `gsr-cli` (gpu-screen-recorder 6.1.x), plus `ffmpeg`, `ffprobe`, and `pw-play`. Your user must be in the `input` group for `/dev/input/event*` hotkeys unless you bind the hotkey outside the daemon.
