@@ -38,18 +38,18 @@ fn test_update(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cm
     match move msg {
         .CancelStopRecording => {
             s.confirm = .None
-            s.message = "cancel".clone()
+            s.toast_text = "cancel".clone()
         }
         .ConfirmStopRecording => {
             s.confirm = .None
-            s.message = "confirm".clone()
+            s.toast_text = "confirm".clone()
         }
         .TogglePlay => s.video_playing = !s.video_playing
-        .PrevClip => s.message = "prev".clone()
-        .NextClip => s.message = "next".clone()
+        .PrevClip => s.toast_text = "prev".clone()
+        .NextClip => s.toast_text = "next".clone()
         .CloseModal => {
             s.modal_id = ""
-            s.message = "close".clone()
+            s.toast_text = "close".clone()
         }
         _ => ()
     }
@@ -146,7 +146,7 @@ test "confirmation keyboard paths cancel and confirm" {
     let _ = scene.step_with(state, mut shell, text, draw_ui)
     scene.input_with(mut state, ui.Input.Key { key: ui.KeyIn.Escape }, draw_ui, test_update)
     assert confirm_tag(state) == 0u8
-    assert state.message == "cancel"
+    assert state.toast_text == "cancel"
 
     let scene2 = ui.Scene.open<Msg>(1024u64, 1180.0, 760.0)
     let shell2 = ui.FakeShell {}
@@ -154,7 +154,7 @@ test "confirmation keyboard paths cancel and confirm" {
     let _ = scene2.step_with(state2, mut shell2, text, draw_ui)
     scene2.input_with(mut state2, ui.Input.Key { key: ui.KeyIn.Enter }, draw_ui, test_update)
     assert confirm_tag(state2) == 0u8
-    assert state2.message == "confirm"
+    assert state2.toast_text == "confirm"
     scene.close()
     scene2.close()
 }
@@ -168,11 +168,95 @@ test "modal keyboard paths toggle playback and move clips" {
     scene.input_with(mut state, ui.Input.Key { key: ui.KeyIn.Space }, draw_ui, test_update)
     assert state.video_playing
     scene.input_with(mut state, ui.Input.Key { key: ui.KeyIn.Left }, draw_ui, test_update)
-    assert state.message == "prev"
+    assert state.toast_text == "prev"
     scene.input_with(mut state, ui.Input.Key { key: ui.KeyIn.Right }, draw_ui, test_update)
-    assert state.message == "next"
+    assert state.toast_text == "next"
     scene.input_with(mut state, ui.Input.Key { key: ui.KeyIn.Escape }, draw_ui, test_update)
     assert state.modal_id.is_empty()
-    assert state.message == "close"
+    assert state.toast_text == "close"
     scene.close()
+}
+
+test "upload completion toast offers copy link and auto-copies by default" {
+    let s = AppState {}
+    s.clips.push(test_clip("clip-1"))
+    s.clips[0].shares.insert("good".clone(), killcam.core.ShareRecord {
+        preset: "good".clone()
+        status: "queued".clone()
+    })
+    track_uploads(mut s)
+    assert s.toast_text.is_empty()
+    assert s.share_states_ready
+    s.clips[0].shares.insert("good".clone(), killcam.core.ShareRecord {
+        preset: "good".clone()
+        status: "done".clone()
+        url: "https://example.test/clip.mp4".clone()
+    })
+    track_uploads(mut s)
+    assert s.toast_text == "Uploaded. Link copied"
+    assert s.toast_action_url == "https://example.test/clip.mp4"
+    assert s.clipboard_quiet
+    match s.clipboard_pending.clone() {
+        .Some(url) => assert url == "https://example.test/clip.mp4"
+        .None => assert false
+    }
+    assert render_node_count(s, 1180.0, 760.0) > 40u64
+}
+
+test "upload completion respects auto-copy setting" {
+    let s = AppState {}
+    s.base_cfg.share.auto_copy = false
+    s.clips.push(test_clip("clip-1"))
+    s.clips[0].shares.insert("good".clone(), killcam.core.ShareRecord {
+        preset: "good".clone()
+        status: "uploading".clone()
+    })
+    track_uploads(mut s)
+    s.clips[0].shares.insert("good".clone(), killcam.core.ShareRecord {
+        preset: "good".clone()
+        status: "done".clone()
+        url: "https://example.test/clip.mp4".clone()
+    })
+    track_uploads(mut s)
+    assert s.toast_text == "Uploaded"
+    assert s.toast_action_url == "https://example.test/clip.mp4"
+    assert !s.clipboard_quiet
+    assert s.clipboard_pending is .None
+}
+
+test "upload errors and startup shares do not toast repeatedly" {
+    let s = AppState {}
+    s.clips.push(test_clip("clip-1"))
+    s.clips[0].shares.insert("good".clone(), killcam.core.ShareRecord {
+        preset: "good".clone()
+        status: "done".clone()
+        url: "https://example.test/existing.mp4".clone()
+    })
+    track_uploads(mut s)
+    assert s.toast_text.is_empty()
+    track_uploads(mut s)
+    assert s.toast_text.is_empty()
+    s.clips[0].shares.insert("good".clone(), killcam.core.ShareRecord {
+        preset: "good".clone()
+        status: "error".clone()
+        error: "network down".clone()
+    })
+    track_uploads(mut s)
+    assert s.toast_kind == 2u8
+    assert s.toast_text == "Upload failed: network down"
+    track_uploads(mut s)
+    assert s.toast_text == "Upload failed: network down"
+}
+
+test "toasts expire and clear" {
+    let s = AppState {}
+    set_message(mut s, "Clip deleted")
+    assert s.toast_text == "Clip deleted"
+    s.toast_until_ns = 1u64
+    clear_expired_toast(mut s)
+    assert s.toast_text.is_empty()
+    assert s.toast_action_url.is_empty()
+    set_error(mut s, "Something failed")
+    assert s.toast_kind == 2u8
+    assert s.toast_text == "Something failed"
 }

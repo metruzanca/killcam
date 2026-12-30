@@ -156,7 +156,18 @@ rm -f "$root/trim-gate"
   python3 -c 'import json,sys; d=json.load(sys.stdin)[0]; assert d["muted_tracks"]==["Mic"], d'
 "$CTL" mute "$id" "" |
   python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["muted_tracks"]==[], d'
-"$CTL" settings | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["audio_devices"][0]["name"]=="mic" and d["app_streams"]==["discord"], d'
+"$CTL" settings | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["audio_devices"][0]["name"]=="mic" and d["app_streams"]==["discord"] and d["config"]["share"]["auto_copy"] is True, d'
+"$CTL" settings > "$root/settings.json"
+python3 - "$root/settings.json" "$root/settings-update.json" <<'PY'
+import json, sys
+view = json.load(open(sys.argv[1]))
+config = view["config"]
+config["share"]["auto_copy"] = False
+with open(sys.argv[2], "w") as out:
+    json.dump({"config": config}, out)
+PY
+"$CTL" set-settings "$root/settings-update.json"
+"$CTL" settings | python3 -c 'import json,sys; assert json.load(sys.stdin)["config"]["share"]["auto_copy"] is False'
 "$CTL" delete "$id"
 "$CTL" list | python3 -c 'import json,sys; assert len(json.load(sys.stdin))==1'
 "$CTL" quit

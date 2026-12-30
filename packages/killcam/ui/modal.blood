@@ -235,13 +235,10 @@ fn draw_modal(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipView, p: 
                             ui.kit.divider_h(mut v, "d_versions", .Dark)
                             draw_modal_versions(clip.clone(), mut v, section_st, p)
                         })
-                        v.col("sidebar_footer", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, |mut v| {
-                            v.text_box("shortcut_hint", "Space play  |  Left/Right clips  |  Esc close", .Fill, .Hug, label_st)
-                            v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
-                                small_secondary_button(mut v, "reveal", "Open folder", Msg.Reveal, false)
-                                v.space()
-                                small_danger_button(mut v, "delete", "Delete clip", Msg.AskDelete, false)
-                            })
+                        v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
+                            small_secondary_button(mut v, "reveal", "Open folder", Msg.Reveal, false)
+                            v.space()
+                            small_danger_button(mut v, "delete", "Delete clip", Msg.AskDelete, false)
                         })
                     }
                 }

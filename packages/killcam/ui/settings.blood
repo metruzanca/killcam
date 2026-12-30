@@ -110,6 +110,10 @@ fn draw_settings_page(s: AppState, mut v: ui.View<Msg>, p: Palette) {
                                     v.text("lbl", "Bucket URL style", label_st)
                                     ui.kit.switch_compact(mut v, "sw_path", "Path-style URLs", s.base_cfg.share.s3.path_style, Msg.TogglePathStyle, .Dark)
                                 }
+                                v.col("auto_copy", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                                    v.text("lbl", "After upload", label_st)
+                                    ui.kit.switch_compact(mut v, "sw_autocopy", "Auto-copy link to clipboard", s.base_cfg.share.auto_copy, Msg.ToggleAutoCopy, .Dark)
+                                }
                             })
                             v.text_box("s3_hint", "Links use the public base URL plus the uploaded object key. Use a public bucket or the share proxy.", .Fill, .Hug, muted_st)
                         })

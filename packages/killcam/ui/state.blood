@@ -81,6 +81,7 @@ enum Msg {
     ToggleSound
     ToggleAutostart
     TogglePathStyle
+    ToggleAutoCopy
     VideoTick
     TogglePlay
     WindowDragStart
@@ -101,9 +102,14 @@ struct AppState {
     page: Page = .Clips
     status: killcam.rpc.Status = killcam.rpc.Status {}
     clips: Vec<killcam.core.ClipView> = []
-    message: str = ""
-    error: str = ""
+    toast_text: str = ""
+    toast_kind: u8 = 0
+    toast_until_ns: u64 = 0
+    toast_action_url: str = ""
     clipboard_pending: Option<str> = .None
+    clipboard_quiet: bool = false
+    share_states: Map<str, str> = Map.new<str, str>()
+    share_states_ready: bool = false
     move_pending: bool = false
     close_window: bool = false
     present_pending: bool = false
@@ -185,14 +191,82 @@ fn preset_label(ix: u64) -> str {
     }
 }
 
+fn show_toast(mut s: AppState, move text: str, kind: u8, move action_url: str, duration_ns: u64) {
+    if text.is_empty() {
+        return
+    }
+    s.toast_text = text
+    s.toast_kind = kind
+    s.toast_action_url = action_url
+    s.toast_until_ns = std.perf.now_ns() + duration_ns
+}
+
+fn clear_expired_toast(mut s: AppState) {
+    if !s.toast_text.is_empty() && std.perf.now_ns() >= s.toast_until_ns {
+        s.toast_text = ""
+        s.toast_kind = 0
+        s.toast_action_url = ""
+    }
+}
+
 fn set_error(mut s: AppState, move msg: str) {
-    s.error = msg
-    s.message = ""
+    if msg.is_empty() {
+        return
+    }
+    show_toast(mut s, move msg, 2u8, "", 6_000_000_000u64)
 }
 
 fn set_message(mut s: AppState, move msg: str) {
-    s.message = msg
-    s.error = ""
+    if msg.is_empty() {
+        return
+    }
+    show_toast(mut s, move msg, 1u8, "", 3_000_000_000u64)
+}
+
+fn track_uploads(mut s: AppState) {
+    let keys: Vec<str> = []
+    let states: Vec<str> = []
+    let urls: Vec<str> = []
+    let errors: Vec<str> = []
+    for clip in s.clips {
+        for preset in ["good", "small", "original"] {
+            if clip.shares.lookup(preset.clone()) is .Some(rec) {
+                keys.push("${clip.id}:${preset}")
+                states.push(rec.status.clone())
+                urls.push(rec.url.clone())
+                errors.push(rec.error.clone())
+            }
+        }
+    }
+    let ready = s.share_states_ready
+    let i: u64 = 0
+    while i < keys.len() {
+        let key = keys[i].clone()
+        let now = states[i].clone()
+        let prev = match s.share_states.lookup(key.clone()) {
+            .Some(v) => v
+            .None => "".clone()
+        }
+        s.share_states.insert(key, now.clone())
+        if ready {
+            if now == "done" && prev != "done" {
+                let url = urls[i].clone()
+                let auto_copy = s.base_cfg.share.auto_copy && !url.is_empty()
+                if auto_copy {
+                    s.clipboard_pending = .Some(url.clone())
+                    s.clipboard_quiet = true
+                }
+                let msg = if auto_copy { "Uploaded. Link copied".clone() } else { "Uploaded".clone() }
+                show_toast(mut s, move msg, 1u8, url, 6_000_000_000u64)
+            } else if now == "error" && prev != "error" {
+                let detail = errors[i].clone()
+                let msg = if detail.is_empty() { "Upload failed".clone() } else { "Upload failed: ${detail}" }
+                show_toast(mut s, move msg, 2u8, "", 6_000_000_000u64)
+            }
+        }
+        i += 1u64
+    }
+    s.share_states_ready = true
 }
 
 fn format_clip_date(iso: str) -> str {
@@ -387,6 +461,7 @@ fn refresh_clips(mut s: AppState) needs { std.sys.Env, std.sys.Unix, std.sys.Net
                         s.modal_id = ""
                         clear_modal_delete_confirm(mut s)
                     }
+                    track_uploads(mut s)
                 }
             } else {
                 set_error(mut s, resp.error)
@@ -650,7 +725,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .ConfirmStopRecording => {
             s.confirm = .None
             match killcam.rpc.call(killcam.rpc.request("stop_recording")) {
-                .Ok(resp) => if !resp.ok { set_error(mut s, resp.error) } else { set_message(mut s, "") }
+                .Ok(resp) => if !resp.ok { set_error(mut s, resp.error) } else { set_message(mut s, "Recording stopped") }
                 .Err(err) => set_error(mut s, err)
             }
             refresh_clips(mut s)
@@ -666,11 +741,10 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             clear_modal_delete_confirm(mut s)
             s.share_select_open = false
             s.trim_drag_mode = 0
-            set_message(mut s, "")
-            set_error(mut s, "")
         }
         .CopyLink(url) => {
             s.clipboard_pending = .Some(url)
+            s.clipboard_quiet = false
         }
         .AskCardDelete(id) => s.confirm = .DeleteCard(id)
         .CancelCardDelete => s.confirm = .None
@@ -803,8 +877,13 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
             s.base_cfg.share.s3.path_style = !s.base_cfg.share.s3.path_style
             s.settings_dirty = true
         }
+        .ToggleAutoCopy => {
+            s.base_cfg.share.auto_copy = !s.base_cfg.share.auto_copy
+            s.settings_dirty = true
+        }
         .VideoTick => {
             s.ui_tick += 1
+            clear_expired_toast(mut s)
             if !s.video_loaded_path.is_empty() {
                 if s.video_playing && !killcam.platform.video_is_playing() {
                     s.video_playing = false

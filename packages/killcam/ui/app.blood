@@ -187,9 +187,13 @@ fn step_ui(mut s: AppState, mut sh: ui.Window) needs { ui.WindowHost, std.sys.En
     step_thumbnails(mut s, mut sh)
     if s.clipboard_pending is .Some(text) {
         let text = text.clone()
+        let quiet = s.clipboard_quiet
+        s.clipboard_quiet = false
         s.clipboard_pending = .None
         if sh.clipboard_write(text) {
-            set_message(mut s, "Link copied")
+            if !quiet {
+                set_message(mut s, "Link copied")
+            }
         } else {
             set_error(mut s, "Could not copy link")
         }
@@ -289,19 +293,6 @@ fn draw_status_chip(s: AppState, mut v: ui.View<Msg>, p: Palette) {
     } else {
         p.warning
     }
-    let fill = if !s.status.error.is_empty() {
-        p.danger_soft
-    } else if s.status.stopping {
-        p.warning_soft
-    } else if !s.status.recording_enabled {
-        p.surface_raised
-    } else if s.status.saving {
-        p.info.with_alpha(0.14)
-    } else if s.status.healthy {
-        p.success_soft
-    } else {
-        p.warning_soft
-    }
     let fg = if !s.status.error.is_empty() {
         p.danger
     } else if s.status.stopping {
@@ -315,18 +306,57 @@ fn draw_status_chip(s: AppState, mut v: ui.View<Msg>, p: Palette) {
     } else {
         p.warning
     }
-    let chip_st = v.style(ui.Style {
-        bg: .Some(fill)
-        border_w: 1.0
-        border: .Some(fg.with_alpha(0.28))
-        corners: .Capsule
-        pad: ui.Insets.xy(9.0, 4.0)
-    })
     let dot_st = v.style(ui.Style { bg: .Some(dot_color), corners: .Circle })
     let text_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(fg) })
-    v.row("status_chip", ui.Box { gap: 6.0, align: .Center, style: chip_st }, |mut v| {
+    v.row("status_label", ui.Box { gap: 6.0, align: .Center }, |mut v| {
         v.rect("dot", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: dot_st })
         v.text("label", truncate_text(text, 64), text_st)
+    })
+}
+
+fn draw_toast(s: AppState, mut v: ui.View<Msg>, p: Palette) {
+    if s.toast_text.is_empty() {
+        return
+    }
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    let panel_st = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        bg: .Some(p.surface_raised)
+        border_w: 1.0
+        border: .Some(p.border_strong)
+        radius: RADIUS_MD
+        pad: ui.Insets.xy(12.0, 10.0)
+        shadow_blur: 16.0
+        shadow_dy: 4.0
+        shadow_alpha: 0.32
+        clip_children: true
+    })
+    let tone = if s.toast_kind == 2u8 {
+        p.danger
+    } else if s.toast_kind == 1u8 {
+        p.success
+    } else {
+        p.info
+    }
+    let dot_st = v.style(ui.Style { bg: .Some(tone), corners: .Circle })
+    let text_st = body_style(mut v, p)
+    v.stack("toast_layer", ui.Box { w: .Fill, h: .Fill, style: layer_st }, |mut v| {
+        v.col("toast_anchor", ui.Box {
+            w: .Fill
+            h: .Fill
+            align: .Start
+            justify: .End
+            pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 46.0 }
+        }, |mut v| {
+            v.row("toast", ui.Box { w: .Fixed { pt: 420.0 }, h: .Hug, gap: 10.0, align: .Center, style: panel_st }, |mut v| {
+                v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot_st })
+                v.text_box("text", s.toast_text.clone(), .Fill, .Hug, text_st)
+                if !s.toast_action_url.is_empty() {
+                    small_secondary_button(mut v, "toast_copy", "Copy link", Msg.CopyLink(s.toast_action_url.clone()), false)
+                }
+            })
+        })
     })
 }
 
@@ -340,8 +370,6 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
     let line_st = divider_style(mut v, p)
     let title_st = title_style(mut v, p)
     let muted_st = muted_style(mut v, p)
-    let error_st = error_style(mut v, p)
-    let ok_st = success_style(mut v, p)
     let statusbar_st = v.style(ui.Style {
         bg: .Some(p.surface)
         pad: ui.Insets.xy(14.0, 6.0)
@@ -386,20 +414,7 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
             }
             v.rect("statusbar_line", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: line_st })
             v.row("statusbar", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: statusbar_st }) { mut v =>
-                let bar_error = if !s.error.is_empty() {
-                    "Error: ${s.error}".clone()
-                } else if !s.status.last_clip_error.is_empty() {
-                    "Last clip error: ${s.status.last_clip_error}".clone()
-                } else {
-                    ""
-                }
-                if !bar_error.is_empty() {
-                    v.text_box("bar_text", bar_error, .Fill, .Hug, error_st)
-                } else if !s.message.is_empty() {
-                    v.text_box("bar_text", s.message.clone(), .Fill, .Hug, ok_st)
-                } else {
-                    v.text_box("bar_text", "Ready", .Fill, .Hug, muted_st)
-                }
+                v.space()
                 ui.kit.kbd(mut v, "bar_f9", "F9", .Dark)
                 v.text("bar_save", "Save clip", muted_st)
             }
@@ -409,6 +424,7 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
             .None => ()
         }
         draw_confirm_overlays(s, mut v, p)
+        draw_toast(s, mut v, p)
     }
 }
 
@@ -440,6 +456,9 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net,
         }
     }
     refresh_clips(mut s)
+    if s.daemon_up {
+        load_settings(mut s)
+    }
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let opened = false

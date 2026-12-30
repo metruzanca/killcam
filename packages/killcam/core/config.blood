@@ -63,6 +63,7 @@ pub struct ExtraTrack {
 @derive(std.Json)
 pub struct ShareConfig {
     pub s3: S3Config = S3Config {}
+    pub auto_copy: bool = true
 }
 
 @derive(std.Json)
@@ -350,4 +351,9 @@ pub fn now_timestamp() -> std.time.Timestamp needs { std.sys.Clock } {
 // Copies cached files missing from a legacy app cache directory into the current cache.
 pub fn migrate_cache(_target: str) -> Result<(), str> needs { std.sys.Env, std.sys.Fs } {
     .Ok(())
+}
+
+test "share auto copy defaults on" {
+    let cfg = Config {}
+    assert cfg.share.auto_copy
 }
