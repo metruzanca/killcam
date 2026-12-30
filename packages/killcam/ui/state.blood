@@ -648,7 +648,7 @@ fn handle_msg(mut s: AppState, move msg: Msg) needs { std.sys.Env, std.sys.Unix,
         .ShareClip => {
             s.share_select_open = false
             let req = killcam.rpc.RpcRequest { method: "share_clip".clone(), id_arg: s.modal_id.clone(), preset: preset_at(s.share_preset) }
-            simple_rpc(mut s, req, "Share finished")
+            simple_rpc(mut s, req, "Upload queued")
             refresh_clips(mut s)
         }
         .DeleteShare(preset) => {

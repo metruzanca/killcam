@@ -29,6 +29,8 @@ fn draw_modal_share(s: AppState, mut v: ui.View<Msg>, clip: killcam.core.ClipVie
     if existing_share(clip) is .Some(rec) {
         if !rec.error.is_empty() {
             v.text_box("share_err", "Error: ${rec.error}", .Fill, .Hug, muted_st)
+        } else if rec.status == "queued" {
+            v.text("share_status", "Waiting to upload...", muted_st)
         } else if rec.status == "encoding" {
             v.text("share_status", "Encoding upload copy...", muted_st)
         } else if rec.status == "uploading" {

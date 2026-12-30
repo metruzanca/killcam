@@ -76,9 +76,11 @@ done
 "$CTL" status | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["saving"] and not d["last_clip_error"], d'
 id="$("$CTL" list | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')"
 "$CTL" update "$id" "My Clip" "Helldivers 2" "fun, coop, fun" |
-  python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["title"]=="My Clip" and d["game"]=="Helldivers 2" and d["tags"]==["fun","coop"], d'
+  python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["title"]=="My Clip" and d["game"]=="Helldivers 2" and d["tags"]==["fun","coop"] and d["active_file"]=="My-Clip.mp4", d'
+test -f "$HOME/Videos/Outtakes/My-Clip.mp4"
+test ! -e "$HOME/Videos/Outtakes/${id}.mp4"
 "$CTL" trim "$id" 0.5 1.5 |
-  python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["active_file"].endswith("_v2.mp4") and len(d["versions"])==2 and 0.8<d["duration"]<1.2, d'
+  python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["active_file"]=="My-Clip_v2.mp4" and len(d["versions"])==2 and 0.8<d["duration"]<1.2, d'
 "$CTL" mute "$id" "Mic, Discord" |
   python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["muted_tracks"]==["Mic"], d'
 "$CTL" list |

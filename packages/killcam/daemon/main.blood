@@ -17,6 +17,7 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
     while !d.quit {
         reap_ui(mut d)
         reap_saves(mut d)
+        reap_uploads(mut d)
         check_recorder(mut d)
         if killcam.platform.poll_hotkey(input_fds, d.cfg.hotkey.key.clone()) {
             let _ = trigger_save(mut d)
@@ -97,16 +98,27 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
 pub fn main() -> u8 {
     let save_job = ""
     let is_save_worker = false
+    let share_job = ""
+    let is_share_worker = false
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() >= 2u64 && args[0] == "--save-clip" {
             save_job = args[1].clone()
             is_save_worker = true
         }
+        if args.len() >= 2u64 && args[0] == "--share-clip" {
+            share_job = args[1].clone()
+            is_share_worker = true
+        }
     }
     if is_save_worker {
         provide { std.sys.Host } {
             return run_save_child(save_job)
+        }
+    }
+    if is_share_worker {
+        provide { http.Client.Host } {
+            return run_share_child(share_job)
         }
     }
     provide { http.Client.Host, killcam.platform.Tray } {

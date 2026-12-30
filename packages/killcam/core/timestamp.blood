@@ -130,3 +130,34 @@ priv fn parsed_or(text: str) -> f64 {
         .Err(_) => -1.0
     }
 }
+
+// Parses the sidecar's "YYYY-MM-DDTHH:MM:SSZ" UTC timestamp to Unix epoch seconds.
+pub fn utc_iso_to_epoch_secs(iso: str) -> i64 {
+    let t = iso.trim()
+    if t.len() < 20u64 || t.byte(4) != '-' || t.byte(7) != '-' || t.byte(10) != 'T' || t.byte(13) != ':' || t.byte(16) != ':' {
+        return 0i64
+    }
+    let year = std.num.parse_i64(t[0..4].clone()) ?? return 0i64
+    let month = std.num.parse_i64(t[5..7].clone()) ?? return 0i64
+    let day = std.num.parse_i64(t[8..10].clone()) ?? return 0i64
+    let hour = std.num.parse_i64(t[11..13].clone()) ?? return 0i64
+    let minute = std.num.parse_i64(t[14..16].clone()) ?? return 0i64
+    let second = std.num.parse_i64(t[17..19].clone()) ?? return 0i64
+    if month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 60 {
+        return 0i64
+    }
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = y / 400
+    let yoe = y - era * 400
+    let mp = if month > 2 { month - 3 } else { month + 9 }
+    let doy = (153 * mp + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    let days = era * 146097 + doe - 719468
+    days * 86400 + hour * 3600 + minute * 60 + second
+}
+
+test "parses UTC ISO timestamps to epoch seconds" {
+    assert utc_iso_to_epoch_secs("1970-01-01T00:00:00Z") == 0
+    assert utc_iso_to_epoch_secs("2026-12-25T15:59:08Z") > 1798000000
+    assert utc_iso_to_epoch_secs("") == 0
+}

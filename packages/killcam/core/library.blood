@@ -371,11 +371,22 @@ pub fn list_clip_views(clips_dir: str, cache_dir: str) -> Result<Vec<ClipView>, 
     .Ok(out)
 }
 
+pub fn version_file_name(base: str, index: u64) -> str {
+    if index == 0u64 { "${base}.mp4" } else { "${base}_v${index + 1u64}.mp4" }
+}
+
+pub fn version_base(meta: ClipMeta) -> str {
+    if meta.versions.len() > 0u64 {
+        return file_stem(meta.versions[0u64].file.clone())
+    }
+    file_stem(meta.active_file)
+}
+
 // Next _vN.mp4 filename for a derived version.
-pub fn next_version_file(clips_dir: str, id: str) -> str needs { std.sys.Fs } {
+pub fn next_version_file(clips_dir: str, base: str) -> str needs { std.sys.Fs } {
     let n: i64 = 2
     loop {
-        let name = "${id}_v${n}.mp4"
+        let name = "${base}_v${n}.mp4"
         if !(std.sys.Fs.exists(std.path.join(clips_dir, name)) ?? false) {
             return name
         }
@@ -433,6 +444,158 @@ pub fn update_meta(clips_dir: str, meta: ClipMeta) -> Result<(), str> needs { st
     write_meta(clips_dir, meta)
 }
 
+fn list_contains(items: Vec<str>, needle: str) -> bool {
+    for item in items {
+        if item == needle {
+            return true
+        }
+    }
+    false
+}
+
+pub fn rename_clip_files(clips_dir: str, move meta: ClipMeta) -> Result<ClipMeta, str> needs { std.sys.Fs } {
+    let slug = slugify(meta.title.clone())
+    if slug.is_empty() {
+        return .Ok(meta)
+    }
+    let old_files: Vec<str> = []
+    if meta.versions.len() == 0u64 {
+        old_files.push(meta.active_file.clone())
+    } else {
+        for version in meta.versions {
+            old_files.push(version.file.clone())
+        }
+    }
+    let count = old_files.len()
+    let old_set: Set<str> = Set.new<str>()
+    for name in old_files {
+        old_set.insert(name.clone())
+    }
+    let candidate = slug.clone()
+    let n: i64 = 2
+    loop {
+        let conflict = candidate != meta.id && (std.sys.Fs.exists(std.path.join(clips_dir.clone(), "${candidate}.json")) ?? false)
+        if !conflict {
+            let i: u64 = 0u64
+            while i < count {
+                let target = version_file_name(candidate.clone(), i)
+                if !old_set.contains(target.clone()) && (std.sys.Fs.exists(std.path.join(clips_dir.clone(), target.clone())) ?? false) {
+                    conflict = true
+                    break
+                }
+                i += 1u64
+            }
+        }
+        if !conflict {
+            break
+        }
+        candidate = "${slug}-${n}"
+        n += 1
+    }
+    let target_files: Vec<str> = []
+    let i: u64 = 0u64
+    while i < count {
+        target_files.push(version_file_name(candidate.clone(), i))
+        i += 1u64
+    }
+    let same = true
+    i = 0u64
+    while i < count {
+        if old_files[i] != target_files[i] {
+            same = false
+            break
+        }
+        i += 1u64
+    }
+    if same {
+        return .Ok(meta)
+    }
+    let temp_dir = std.path.join(clips_dir.clone(), ".outtakes")
+    let _ = try { std.sys.Fs.make_dir_all(temp_dir.clone())?; true } catch { _ => false }
+    let temps: Vec<str> = []
+    i = 0u64
+    while i < count {
+        let old_path = std.path.join(clips_dir.clone(), old_files[i].clone())
+        let temp_path = std.path.join(temp_dir.clone(), ".rename-${meta.id}-${i}.tmp")
+        remove_quiet(temp_path.clone())
+        match rename_file(old_path, temp_path.clone()) {
+            .Ok => temps.push(temp_path)
+            .Err(err) => {
+                let j: u64 = 0u64
+                while j < temps.len() {
+                    let _ = rename_file(temps[j].clone(), std.path.join(clips_dir.clone(), old_files[j].clone()))
+                    j += 1u64
+                }
+                return .Err("could not rename clip file: $err")
+            }
+        }
+        i += 1u64
+    }
+    i = 0u64
+    while i < count {
+        let target_path = std.path.join(clips_dir.clone(), target_files[i].clone())
+        match rename_file(temps[i].clone(), target_path) {
+            .Ok => ()
+            .Err(err) => {
+                let j: u64 = 0u64
+                while j < i {
+                    let _ = rename_file(std.path.join(clips_dir.clone(), target_files[j].clone()), temps[j].clone())
+                    j += 1u64
+                }
+                j = 0u64
+                while j < count {
+                    let _ = rename_file(temps[j].clone(), std.path.join(clips_dir.clone(), old_files[j].clone()))
+                    j += 1u64
+                }
+                return .Err("could not rename clip file: $err")
+            }
+        }
+        i += 1u64
+    }
+    let old_active = meta.active_file.clone()
+    if meta.versions.len() > 0u64 {
+        i = 0u64
+        while i < count {
+            meta.versions[i].file = target_files[i].clone()
+            if old_files[i] == old_active {
+                meta.active_file = target_files[i].clone()
+            }
+            i += 1u64
+        }
+    } else {
+        meta.active_file = target_files[0u64].clone()
+    }
+    let rebuilt = Map.new<str, ShareRecord>()
+    let entries = meta.shares.entries()
+    for pair in move entries {
+        let key = pair.0
+        let rec = pair.1
+        if rec.source_file == old_active {
+            rec.source_file = meta.active_file.clone()
+        }
+        rebuilt.insert(key, rec)
+    }
+    meta.shares = rebuilt
+    .Ok(meta)
+}
+
+pub fn update_clip_metadata(clips_dir: str, id: str, title: str, game: str, tags: [str]) -> Result<ClipMeta, str> needs { std.sys.Fs } {
+    let meta = load_clip(clips_dir.clone(), id.clone())?
+    let old_title = meta.title.clone()
+    meta.title = title.trim().clone()
+    meta.game = game.trim().clone()
+    meta.tags = normalize_tags(tags)
+    let updated = if meta.title != old_title && !slugify(meta.title.clone()).is_empty() {
+        rename_clip_files(clips_dir.clone(), meta.clone())?
+    } else {
+        meta.clone()
+    }
+    match write_meta(clips_dir, updated.clone()) {
+        .Ok(()) => .Ok(updated)
+        .Err(err) => .Err(err)
+    }
+}
+
 pub fn delete_clip_chain(clips_dir: str, cache_dir: str, id: str) -> Result<(), str> needs { std.sys.Fs } {
     match read_meta(sidecar_path(clips_dir, id)) {
         .Ok(meta) => {
@@ -486,6 +649,74 @@ pub fn remove_share(clips_dir: str, move meta: ClipMeta, preset: str) -> Result<
     match write_meta(clips_dir, meta.clone()) {
         .Ok => .Ok(meta)
         .Err(e) => .Err(e)
+    }
+}
+
+test "renames clip versions when title changes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("killcam-rename")?
+        let dir = std.r#test.TempDir.path(tmp)
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.write_text(std.path.join(dir.clone(), "Outtakes_old.mp4"), "one")?
+        std.sys.write_text(std.path.join(dir.clone(), "Outtakes_old_v2.mp4"), "two")?
+        let meta = ClipMeta {
+            schema_version: 1
+            id: "Outtakes_old"
+            created_at: "2026-12-25T15:59:08Z"
+            active_file: "Outtakes_old.mp4"
+            title: "Old"
+            tracks: ["Mix"]
+            versions: [
+                VersionInfo { file: "Outtakes_old.mp4", kind: "original" },
+                VersionInfo { file: "Outtakes_old_v2.mp4", kind: "trim" }
+            ]
+            shares: Map.new<str, ShareRecord>()
+        }
+        meta.shares.insert("small", ShareRecord { preset: "small", path: "shares/Outtakes_old/small.mp4", url: "https://example.test/old", status: "done", source_file: "Outtakes_old.mp4" })
+        match write_meta(dir.clone(), meta) {
+            .Ok=>(), .Err(e)=>{ dbg(e); assert false }
+        }
+        let updated = match update_clip_metadata(dir.clone(), "Outtakes_old", "My Clip!", "Game", ["tag"]) {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; ClipMeta {} }
+        }
+        assert updated.title == "My Clip!" && updated.tags == ["tag"]
+        assert updated.active_file == "My-Clip.mp4"
+        assert updated.versions[0].file == "My-Clip.mp4" && updated.versions[1].file == "My-Clip_v2.mp4"
+        assert std.sys.Fs.exists(std.path.join(dir.clone(), "My-Clip.mp4")) ?? false
+        assert std.sys.Fs.exists(std.path.join(dir.clone(), "My-Clip_v2.mp4")) ?? false
+        assert !(std.sys.Fs.exists(std.path.join(dir.clone(), "Outtakes_old.mp4")) ?? true)
+        assert updated.shares.lookup("small") is .Some(ShareRecord { source_file: "My-Clip.mp4", .. })
+        let reloaded = match load_clip(dir.clone(), "Outtakes_old") { .Ok(v)=>v, .Err(e)=>{ dbg(e); assert false; ClipMeta {} } }
+        assert reloaded.active_file == "My-Clip.mp4"
+    }
+}
+
+test "renames clip files around name collisions" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("killcam-rename-d")?
+        let dir = std.r#test.TempDir.path(tmp)
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        std.sys.write_text(std.path.join(dir.clone(), "Outtakes_a.mp4"), "a")?
+        std.sys.write_text(std.path.join(dir.clone(), "Clutch.mp4"), "other")?
+        let meta = ClipMeta {
+            schema_version: 1
+            id: "Outtakes_a"
+            created_at: "2026-12-25T15:59:08Z"
+            active_file: "Outtakes_a.mp4"
+            title: "Old"
+            tracks: ["Mix"]
+            versions: [VersionInfo { file: "Outtakes_a.mp4", kind: "original" }]
+        }
+        match write_meta(dir.clone(), meta) {
+            .Ok=>(), .Err(e)=>{ dbg(e); assert false }
+        }
+        let updated = match update_clip_metadata(dir.clone(), "Outtakes_a", "Clutch", "", []) {
+            .Ok(v) => v
+            .Err(e) => { dbg(e); assert false; ClipMeta {} }
+        }
+        assert updated.active_file == "Clutch-2.mp4"
+        assert (std.sys.Fs.exists(std.path.join(dir.clone(), "Clutch.mp4")) ?? false)
     }
 }
 

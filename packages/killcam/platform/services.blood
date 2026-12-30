@@ -181,6 +181,26 @@ pub fn launch_save_clip(job_id: str) -> Result<std.sys.IoChild, str> needs { std
     .Ok(child)
 }
 
+pub fn launch_upload_clip(job_id: str) -> Result<std.sys.IoChild, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let exe = try { std.sys.Process.self_path()? } catch { e => return .Err("find killcamd: ${killcam.core.format_io(e)}") }
+    let dir = try { std.path.parent(exe)? } catch { _ => return .Err("killcamd path has no parent") }
+    let bin = std.path.join(dir, "killcamd")
+    let path = if std.sys.Fs.exists(bin.clone()) ?? false { bin } else { "killcamd".clone() }
+    let cmd = std.sys.command(path)
+    std.sys.arg(mut cmd, "--share-clip")
+    std.sys.arg(mut cmd, job_id.clone())
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Null
+        stderr: .Null
+        own_group: false
+        reset_sigpipe: true
+        detached: true
+    }
+    let child = try { std.sys.spawn_io(cmd, opts)? } catch { e => return .Err("start upload worker: ${killcam.core.format_io(e)}") }
+    .Ok(child)
+}
+
 pub fn launch_daemon() needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let exe = try { std.sys.Process.self_path()? } catch { _ => return }
     let dir = try { std.path.parent(exe)? } catch { _ => return }

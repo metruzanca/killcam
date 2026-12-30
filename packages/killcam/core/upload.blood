@@ -146,10 +146,14 @@ pub fn validate_uploader(u: S3Uploader) -> Result<(), str> {
     .Ok(())
 }
 
-pub fn s3_object_key(u: S3Uploader, active_file: str, preset: str) -> str {
-    let stem = slugify(file_stem(active_file))
+pub fn s3_object_key(u: S3Uploader, name: str, epoch_secs: i64, preset: str) -> str {
+    let stem = slugify(name)
+    if stem.is_empty() {
+        stem = "clip".clone()
+    }
+    let dated = if epoch_secs > 0 { "${stem}-${epoch_secs}" } else { stem.clone() }
     let slug_preset = slugify(preset)
-    let file = if slug_preset.is_empty() { "$stem.mp4" } else { "$stem-$slug_preset.mp4" }
+    let file = if slug_preset.is_empty() { "$dated.mp4" } else { "$dated-$slug_preset.mp4" }
     let prefix = trim_slashes(u.prefix)
     if prefix.is_empty() { file } else { "$prefix/$file" }
 }
@@ -235,8 +239,8 @@ test "escapes keys and builds short urls" {
         .Err(_) => S3Uploader { endpoint: "", r#region: "", bucket: "", prefix: "", public_base_url: "", path_style: true, access_key: "", secret_key: "" }
     }
     assert validate_uploader(u.clone()).is_ok()
-    let key = s3_object_key(u.clone(), "Outtakes_2026-12-27_00-13-30_Helldivers-2_v2.mp4", "small")
-    assert key == "clips/Outtakes-2026-12-27-00-13-30-Helldivers-2-v2-small.mp4"
+    let key = s3_object_key(u.clone(), "Helldivers 2 Clutch", 1767220000, "small")
+    assert key == "clips/Helldivers-2-Clutch-1767220000-small.mp4"
     assert s3_public_url(u.clone(), "clips/a b/c.mp4") == "https://outtakes.zanca.dev/clips/a%20b/c.mp4"
     let obj = match s3_object_url(u, "clips/a.mp4") { .Ok(v) => v, .Err(_) => UrlParts { scheme: "", host: "", port: "", path: "" } }
     assert url_string(obj) == "https://s3.example.com/clips/clips/a.mp4"
