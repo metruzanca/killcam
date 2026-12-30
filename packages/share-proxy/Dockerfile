@@ -1,11 +1,11 @@
 # Build and run the Killcam Blood share proxy.
 # Build context is the repository root:
 #   docker build -f packages/share-proxy/Dockerfile .
-FROM debian:bookworm-slim AS build
+FROM debian:trixie-slim AS build
 
 ARG BLOOD_VERSION=0.0.25
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates clang curl libc6-dev \
+    && apt-get install -y --no-install-recommends ca-certificates clang curl git libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 
 RUN set -eu; \
