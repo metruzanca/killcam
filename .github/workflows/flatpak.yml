@@ -1,0 +1,126 @@
+name: Flatpak
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build bundle and repository
+    needs: check
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+
+      - name: Stage Flatpak build inputs
+        run: ./scripts/stage-flatpak.sh
+
+      - name: Verify version matches tag
+        run: |
+          set -eu
+          v=$(sed -n 's/^pub const VERSION: str = "\(.*\)"/\1/p' packages/killcam/core/config.blood | head -n1)
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match version v$v in config.blood" >&2
+            exit 1
+          fi
+
+      - name: Restore the Pages repository
+        run: |
+          mkdir -p repo
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch --depth=1 origin gh-pages
+            git archive --format=tar origin/gh-pages | tar -x -C repo
+          fi
+
+      - name: Import the signing key
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+        run: |
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          gpg --list-secret-keys --keyid-format=long
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          bundle: io.github.metruzanca.Killcam.flatpak
+          manifest-path: flatpak/io.github.metruzanca.Killcam.yml
+          branch: stable
+          gpg-sign: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+
+      - name: Smoke test the bundle
+        run: |
+          flatpak install --user -y --noninteractive io.github.metruzanca.Killcam.flatpak
+          flatpak run --command=sh io.github.metruzanca.Killcam -c '
+            test -x /app/bin/killcam || exit 1
+            test -x /app/bin/killcamctl || exit 1
+            test -x /app/bin/killcamd || exit 1
+            test -x /app/bin/share-proxy || exit 1
+            ldd /app/bin/killcam | grep "not found" && exit 1
+            ldd /app/bin/share-proxy | grep "not found" && exit 1
+            exit 0
+          '
+
+      - name: Update the Pages repository
+        env:
+          GPG_KEY_ID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+        run: |
+          flatpak build-update-repo \
+            --gpg-sign="$GPG_KEY_ID" \
+            --generate-static-deltas \
+            --prune \
+            --prune-depth=2 \
+            --default-branch=stable \
+            --title="Killcam" \
+            --comment="Development builds of Killcam" \
+            --homepage="https://github.com/metruzanca/killcam" \
+            repo
+          mkdir -p public
+          cp -a repo/. public/
+          cp io.github.metruzanca.Killcam.flatpakrepo public/
+          touch public/.nojekyll
+          cat > public/index.html <<'EOF'
+          <!doctype html>
+          <html lang="en">
+            <head>
+              <meta charset="utf-8">
+              <title>Killcam Flatpak repository</title>
+              <style>
+                body { font-family: sans-serif; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
+                pre { background: #f4f4f4; padding: 1rem; overflow-x: auto; }
+              </style>
+            </head>
+            <body>
+              <h1>Killcam Flatpak repository</h1>
+              <p>Add this repository:</p>
+              <pre>flatpak remote-add --if-not-exists --user killcam https://metruzanca.github.io/killcam/io.github.metruzanca.Killcam.flatpakrepo</pre>
+              <p>Install the app:</p>
+              <pre>flatpak install --user killcam io.github.metruzanca.Killcam</pre>
+              <p>Updates arrive through <code>flatpak update</code>, GNOME Software or KDE Discover.</p>
+              <p><a href="https://github.com/metruzanca/killcam">Source code</a></p>
+            </body>
+          </html>
+          EOF
+
+      - name: Publish the repository
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./public
+          publish_branch: gh-pages
+          force_orphan: false
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: io.github.metruzanca.Killcam.flatpak

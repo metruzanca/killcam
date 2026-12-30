@@ -8,7 +8,7 @@ python3 - <<'PY'
 import subprocess
 import sys
 
-TEXT_EXTENSIONS = (".blood", ".c", ".h", ".sh", ".md", ".toml", ".yml", ".nix", ".json")
+TEXT_EXTENSIONS = (".blood", ".c", ".h", ".sh", ".md", ".toml", ".yml", ".nix", ".json", ".html", ".xml")
 TEXT_NAMES = {".gitattributes", ".gitignore", "package.lock", "workspace.blood"}
 bad = []
 for raw in subprocess.check_output(["git", "ls-files", "-z"]).split(b"\0"):

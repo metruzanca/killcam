@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check, test and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v31
+
+      - name: Install pinned Blood toolchain
+        run: |
+          set -eu
+          version=0.0.25
+          archive="blood-$version-linux-x86_64.tar.gz"
+          base="https://github.com/anomalyco/blood/releases/download/v$version"
+          curl -fsSL "$base/$archive" -o "/tmp/$archive"
+          curl -fsSL "$base/SHA256SUMS.txt" -o /tmp/SHA256SUMS.txt
+          (cd /tmp && grep "  $archive\$" SHA256SUMS.txt > archive.sha256 && sha256sum -c archive.sha256)
+          mkdir -p "$HOME/.local/blood"
+          tar -xzf "/tmp/$archive" -C "$HOME/.local/blood"
+          echo "$HOME/.local/blood" >> "$GITHUB_PATH"
+
+      - name: Check and test
+        run: nix-shell --run 'sh scripts/check.sh'
+
+      - name: Build Nix package
+        run: nix build .#default --no-link

@@ -2,8 +2,8 @@
 BLOOD_TOOLCHAIN = "0.0.25"
 
 [tasks.check]
-description = "Check text files, then type-check and test the Blood packages"
-run = "nix-shell --run 'sh scripts/check-text.sh && blood check && blood test'"
+description = "Check text, metadata and ADRs, then type-check and test the Blood packages"
+run = "nix-shell --run 'sh scripts/check.sh'"
 
 [tasks.build]
 description = "Build killcam, killcamctl and killcamd into bin/"
