@@ -24,3 +24,14 @@ sh scripts/smoke-daemon.sh "$PWD/bin/killcamctl" "$PWD/bin/killcamd"
 [tasks.build-flatpak]
 description = "Build and locally install the Killcam Flatpak"
 run = "nix-shell --run './scripts/build-flatpak.sh'"
+
+[tasks.verify]
+description = "Run checks, build, and the daemon smoke test"
+run = '''
+mise run check
+mise run smoke
+'''
+
+[tasks.install-hooks]
+description = "Enable the repository pre-commit hook"
+run = "git config core.hooksPath .githooks"
