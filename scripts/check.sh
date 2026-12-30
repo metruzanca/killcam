@@ -14,5 +14,6 @@ if [ -n "$dups" ]; then
   exit 1
 fi
 
+blood pkg fetch
 blood check
 blood test
