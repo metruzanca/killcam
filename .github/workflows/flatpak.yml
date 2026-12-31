@@ -26,6 +26,7 @@ jobs:
       - name: Install Nix
         run: |
           set -eu
+          export HOME=/root
           mkdir -p /usr/local/bin
           printf '#!/bin/sh\nexec "$@"\n' > /usr/local/bin/sudo
           chmod +x /usr/local/bin/sudo
@@ -42,9 +43,11 @@ jobs:
           env -u LD_LIBRARY_PATH NIX_CONFIG="build-users-group =" \
             sh "$workdir/install" --no-daemon --no-channel-add \
             --nix-extra-conf-file "$workdir/nix.conf"
-          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
+          echo "/root/.nix-profile/bin" >> "$GITHUB_PATH"
 
       - name: Stage Flatpak build inputs
+        env:
+          HOME: /root
         run: ./scripts/stage-flatpak.sh
 
       - name: Verify version matches tag
