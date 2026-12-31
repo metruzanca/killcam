@@ -118,9 +118,12 @@ let
       mkdir -p $out $HOME
       cd $src
       BLOOD_PKG_CACHE=$out blood pkg fetch
+      # The git mirror contains upstream refs from fetch time, so drop it to
+      # keep this fixed-output derivation reproducible.
+      rm -rf $out/git
     '' ];
     outputHashMode = "recursive";
-    outputHash = "sha256-raX4+XIj+mu7UsZGHFgwA0InlpN/FPCWodykIiLTJ8w=";
+    outputHash = "sha256-hYB51w+tpm5DqAA81GSbsDVSut6pedLwWjja1n9B5w0=";
   };
 
   plugins = [
