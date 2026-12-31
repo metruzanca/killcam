@@ -1,5 +1,9 @@
 # Killcam
 
+<img width="1180" height="760" alt="Screenshot From 2026-12-31 00-55-15" src="https://github.com/user-attachments/assets/3aee8935-e1eb-4f4f-94f7-52a51f2b4bfc" />
+<img width="1180" height="760" alt="Screenshot From 2026-12-31 00-55-27" src="https://github.com/user-attachments/assets/09dcc22f-eabb-43cc-84f8-78852b5effb8" />
+
+
 Instant-replay game clipping for Linux, rewritten in [Blood](https://github.com/anomalyco/blood). Press **F9** while playing to save the last 30 seconds. The daemon keeps `gpu-screen-recorder` running in a 2 minute replay buffer and finalizes each clip with `ffmpeg`.
 
 This repository replaces the Rust Outtakes implementation. On-disk formats, existing file names, and default paths stay compatible so existing clips and settings keep working. Existing public share links on `outtakes.zanca.dev` also keep working.
