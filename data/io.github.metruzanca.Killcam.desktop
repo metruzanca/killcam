@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=Killcam
 Comment=Instant-replay game clipping
-Exec=killcam
+Exec=killcamd
 Icon=io.github.metruzanca.Killcam
 Terminal=false
 Type=Application

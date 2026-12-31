@@ -116,7 +116,11 @@ pub fn set_autostart(enabled: bool) -> Result<(), str> needs { std.sys.Env, std.
         return .Ok(())
     }
     try { std.sys.Fs.make_dir_all(autostart_dir())? } catch { e => return .Err(killcam.core.fs_error(e.kind, e.path)) }
-    let entry = "[Desktop Entry]\nType=Application\nName=Killcam\nComment=Instant replay game clipping\nExec=killcamd\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    let entry = "[Desktop Entry]\nType=Application\nName=Killcam\nComment=Instant replay game clipping\nExec=killcamd --background\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    let existing = try { std.sys.Fs.read_text(path.clone())? } catch { _ => "" }
+    if existing == entry {
+        return .Ok(())
+    }
     try { std.sys.Fs.write_atomic(path, std.bytes.of_str(entry))? } catch { e => return .Err(killcam.core.fs_error(e.kind, e.path)) }
     .Ok(())
 }
@@ -221,29 +225,4 @@ pub fn launch_trim_clip(job_id: str) -> Result<std.sys.IoChild, str> needs { std
     .Ok(child)
 }
 
-pub fn launch_daemon() needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
-    let exe = try { std.sys.Process.self_path()? } catch { _ => return }
-    let dir = try { std.path.parent(exe)? } catch { _ => return }
-    let bin = std.path.join(dir, "killcamd")
-    let path = if std.sys.Fs.exists(bin.clone()) ?? false { bin } else { "killcamd".clone() }
-    let cmd = std.sys.command(path)
-    let opts = std.sys.SpawnOptions {
-        stdin: .Null
-        stdout: .Null
-        stderr: .Null
-        own_group: false
-        reset_sigpipe: true
-        detached: true
-    }
-    let child: Option<std.sys.IoChild> = try { Option.Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => Option.None }
-    match move child {
-        .Some(handle) => match std.sys.IoChild.detach(move handle) {
-            .Ok(_) => ()
-            .Err(err) => {
-                let std.sys.IoDetachError { child, error: _ } = move err
-                std.sys.IoChild.abort(move child)
-            }
-        }
-        .None => ()
-    }
-}
+

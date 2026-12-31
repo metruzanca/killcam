@@ -884,6 +884,9 @@ pub fn reap_ui(mut d: Daemon) needs { std.sys.Process } {
             } catch { std.sys.IoError { .. } => true }
             if done {
                 std.sys.IoChild.abort(move child)
+                if !d.tray {
+                    d.quit = true
+                }
                 .None
             } else {
                 .Some(move child)
@@ -891,6 +894,26 @@ pub fn reap_ui(mut d: Daemon) needs { std.sys.Process } {
         }
     }
     d.ui_child = next
+}
+
+pub fn present_or_launch_ui(mut d: Daemon, token: str) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    reap_ui(mut d)
+    if d.ui_child is .Some {
+        d.present_seq += 1u64
+        d.activation_token = token.clone()
+    } else {
+        match killcam.platform.launch_ui() {
+            .Ok(child) => {
+                let old = move d.ui_child
+                match move old {
+                    .None => ()
+                    .Some(old_child) => std.sys.IoChild.abort(move old_child)
+                }
+                d.ui_child = .Some(move child)
+            }
+            .Err(_) => ()
+        }
+    }
 }
 
 pub fn trigger_save(mut d: Daemon) -> Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
@@ -938,6 +961,10 @@ pub fn dispatch(mut d: Daemon, req: killcam.rpc.RpcRequest) -> killcam.rpc.RpcRe
         }
         "ui_closed" => {
             d.ui_seen_ns = 0
+            killcam.rpc.ok_response(id, "")
+        }
+        "present" => {
+            present_or_launch_ui(mut d, "")
             killcam.rpc.ok_response(id, "")
         }
         "list_clips" => match killcam.core.list_clip_views(d.clips_dir.clone(), d.cache_dir.clone()) {

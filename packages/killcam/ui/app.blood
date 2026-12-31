@@ -497,7 +497,7 @@ fn draw_ui(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Clock, std.sys.Fs, killcam.platform.Video } {
+fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock, std.sys.Fs, std.sys.Stdio, killcam.platform.Video } {
     match killcam.rpc.ensure_socket_dir() {
         .Ok(()) => ()
         .Err(_) => return 1
@@ -512,19 +512,12 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net,
     defer {
         let _ = killcam.rpc.call(killcam.rpc.request("ui_closed"))
     }
+    if killcam.rpc.call(killcam.rpc.request("ping")) is .Err(err) {
+        std.sys.Stdio.eprintln("killcam: $err")
+        return 1u8
+    }
     let s = AppState {}
     update_now(mut s)
-    if killcam.rpc.call(killcam.rpc.request("status")) is .Err(_) {
-        killcam.platform.launch_daemon()
-        let tries: u64 = 0
-        while tries < 30 {
-            std.time.sleep(std.time.millis(100))
-            if killcam.rpc.call(killcam.rpc.request("status")) is .Ok(_) {
-                break
-            }
-            tries += 1
-        }
-    }
     refresh_clips(mut s)
     if s.daemon_up {
         load_settings(mut s)
@@ -588,20 +581,6 @@ fn run_ui() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Unix, std.sys.Net,
         clean = true
     }
     flush_pending_saves(mut s)
-    // If there is no tray to keep the daemon reachable, stop it with the window.
-    match killcam.rpc.call(killcam.rpc.request("status")) {
-        .Ok(resp) => {
-            if resp.ok {
-                let st: Option<killcam.rpc.Status> = try { Option.Some(std.json.decode<killcam.rpc.Status>(resp.result)?) } catch { _ => Option.None }
-                if st is .Some(status) {
-                    if !status.tray {
-                        let _ = killcam.rpc.call(killcam.rpc.request("quit"))
-                    }
-                }
-            }
-        }
-        .Err(_) => ()
-    }
     0u8
 }
 

@@ -32,6 +32,8 @@ static char g_idle_icon_name[96] = "io.github.metruzanca.Killcam-white";
 static int g_saving = 0;
 static uint64_t g_last_register_ms = 0;
 
+static void register_with_watcher(void);
+
 static int desktop_is_gnome(void) {
     static const char *keys[] = { "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION" };
     int saw = 0;
@@ -437,6 +439,29 @@ static void handle_sni_message(DBusMessage *msg, const char *iface, const char *
 }
 
 static void dispatch_message(DBusMessage *msg) {
+    if (dbus_message_get_type(msg) == DBUS_MESSAGE_TYPE_SIGNAL) {
+        const char *iface = dbus_message_get_interface(msg);
+        const char *member = dbus_message_get_member(msg);
+        if (iface && strcmp(iface, "org.freedesktop.DBus") == 0 &&
+            member && strcmp(member, "NameOwnerChanged") == 0) {
+            DBusMessageIter it;
+            if (dbus_message_iter_init(msg, &it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_STRING) {
+                const char *name = NULL;
+                dbus_message_iter_get_basic(&it, &name);
+                if (name && strcmp(name, WATCHER_SERVICE) == 0) {
+                    g_registered = 0;
+                    const char *new_owner = NULL;
+                    if (dbus_message_iter_next(&it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_STRING) {
+                        if (dbus_message_iter_next(&it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_STRING) {
+                            dbus_message_iter_get_basic(&it, &new_owner);
+                        }
+                    }
+                    if (new_owner && new_owner[0] != '\0') register_with_watcher();
+                }
+            }
+        }
+        return;
+    }
     if (dbus_message_get_type(msg) != DBUS_MESSAGE_TYPE_METHOD_CALL) return;
     const char *path = dbus_message_get_path(msg);
     const char *iface = dbus_message_get_interface(msg);
@@ -471,8 +496,6 @@ static void dispatch_message(DBusMessage *msg) {
 static void register_with_watcher(void) {
     if (!g_conn) return;
     g_last_register_ms = now_ms();
-    DBusError err;
-    dbus_error_init(&err);
     DBusMessage *m = dbus_message_new_method_call(WATCHER_SERVICE, WATCHER_PATH, WATCHER_IFACE,
                                                   "RegisterStatusNotifierItem");
     if (!m) return;
@@ -480,14 +503,9 @@ static void register_with_watcher(void) {
     DBusMessageIter it;
     dbus_message_iter_init_append(m, &it);
     dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &svc);
-    DBusMessage *reply = dbus_connection_send_with_reply_and_block(g_conn, m, 300, &err);
-    if (reply) {
-        dbus_message_unref(reply);
-        g_registered = 1;
-    } else {
-        g_registered = 0;
-        dbus_error_free(&err);
-    }
+    dbus_message_set_no_reply(m, TRUE);
+    g_registered = dbus_connection_send(g_conn, m, NULL) ? 1 : 0;
+    if (g_registered) dbus_connection_flush(g_conn);
     dbus_message_unref(m);
 }
 
@@ -569,6 +587,13 @@ int32_t killcam_tray_start(const uint8_t *icon, size_t icon_len, uint64_t w, uin
         g_conn = NULL;
         return 0;
     }
+    dbus_bus_add_match(g_conn,
+                       "type='signal',sender='org.freedesktop.DBus',"
+                       "interface='org.freedesktop.DBus',member='NameOwnerChanged',"
+                       "arg0='org.kde.StatusNotifierWatcher'",
+                       &err);
+    if (dbus_error_is_set(&err)) dbus_error_free(&err);
+    dbus_connection_flush(g_conn);
     register_with_watcher();
     return 1;
 }

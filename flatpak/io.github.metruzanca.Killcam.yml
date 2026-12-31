@@ -2,7 +2,7 @@ id: io.github.metruzanca.Killcam
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
-command: killcam
+command: killcamd
 
 finish-args:
   - --share=network

@@ -27,7 +27,10 @@ esac
 root="$(mktemp -d "${TMPDIR:-/tmp}/killcam-smoke.XXXXXX")"
 daemon_pid=""
 cleanup() {
-  if [ -n "$daemon_pid" ]; then kill "$daemon_pid" 2>/dev/null || true; fi
+  if [ -n "$daemon_pid" ]; then
+    kill "$daemon_pid" 2>/dev/null || true
+    wait "$daemon_pid" 2>/dev/null || true
+  fi
   rm -rf "$root"
 }
 trap cleanup EXIT
@@ -77,7 +80,7 @@ export FAKE_STAGING="$root/home/Videos/Outtakes/.outtakes/gsr"
 export FAKE_SAMPLE="$root/sample.mp4"
 export PATH="$root/bin:$PATH"
 
-"$DAEMON" >"$root/daemon.log" 2>&1 &
+"$DAEMON" --background >"$root/daemon.log" 2>&1 &
 daemon_pid=$!
 i=0
 while [ "$i" -lt 50 ]; do

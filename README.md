@@ -23,7 +23,7 @@ Ported and tested in Blood:
 - Uploads run in a background queue so encoding and network work do not block the UI or video preview. Renaming a clip renames its local version files, and uploaded object names include the title plus creation epoch. Upload completion appears as a bottom-left toast with a Copy link action and progress bar that pauses on hover, and S3 settings can auto-copy the link to the clipboard after upload.
 - Recording can be toggled from a switch in the top bar next to the recording status; stopping asks for confirmation, shows a toast, and leaves the replay buffer off until recording is started again. Clip title or game edits and settings auto-save after a short pause.
 - Stop/restart recorder transitions and trim encoding run outside the UI request path so the window, preview, and audio keep responding while work completes.
-- Bare StatusNotifierItem tray icon with Open Killcam, Save clip now, Quit, live tooltip status, and a red icon while clips are saving. The tray owns app lifetime: closing the window keeps recording, reopening from the tray shows it again, and Quit closes both daemon and window.
+- Bare StatusNotifierItem tray icon with Open Killcam, Save clip now, Quit, live tooltip status, and a red icon while clips are saving. `killcamd` is the single source of truth for the tray, window, `gpu-screen-recorder`, and background workers. Launching the app again presents the existing window or asks the running daemon to open one. Closing the window keeps the tray and recording running; Quit stops all processes.
 
 ## Install
 
@@ -58,12 +58,13 @@ nix-shell
 mise build
 ```
 
-Run the daemon and window:
+Run the app through the daemon. This starts the tray, the recorder, and the window:
 
 ```sh
-bin/killcamd &
-bin/killcam &
+bin/killcamd
 ```
+
+Use `bin/killcamd --background` for tray and recording without opening the window, which is also what autostart uses. `killcam` is the UI child launched and re-launched by the daemon; the Flatpak and desktop entries invoke `killcamd` directly.
 
 ## Migrating from Outtakes
 
@@ -94,8 +95,8 @@ flatpak uninstall --user io.github.metruzanca.Outtakes
 ## Usage
 
 - **F9** saves a clip. The hotkey is read directly from `/dev/input/event*`, so your user must be in the `input` group. Configure another key in Settings.
-- **Tray icon.** The white tray icon shows recording is healthy; its tooltip and menu show whether the recorder is starting, saving, or in error. Menu items: Open Killcam, Save clip now, Quit. Quit stops `gpu-screen-recorder` before the daemon exits.
-- **Window close.** Closing the window exits only the UI. The tray daemon and recording keep running. Quit from the tray stops both. If no tray is available, closing the window also quits the daemon so nothing is left recording without a visible indicator.
+- **Tray icon.** The white tray icon shows recording is healthy; its tooltip and menu show whether the recorder is starting, saving, or in error. Menu items: Open Killcam, Save clip now, Quit. Quit stops `gpu-screen-recorder` and the window before the daemon exits.
+- **Window close.** Closing the window exits only the UI. The tray daemon and recording keep running. Opening Killcam again or clicking the tray icon brings the window back. Quit from the tray stops everything. If no tray is available, closing the window also quits the daemon so nothing is left recording without a visible indicator.
 - **Main window.** A thumbnail clip grid with search. Open a clip for metadata and tag editing, video playback, trim handles, versions and restore, share status, and delete.
 
 CLI examples:

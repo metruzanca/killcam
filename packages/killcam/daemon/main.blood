@@ -1,7 +1,22 @@
 namespace killcam.daemon
 
-fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, http.Client, killcam.platform.Tray } {
+fn run_daemon(open_ui: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Unix, std.sys.Net, std.sys.Signals, http.Client, killcam.platform.Tray } {
     let d = new_daemon()
+    if d.cfg.autostart {
+        let _ = killcam.platform.set_autostart(true)
+    }
+    match killcam.rpc.call(killcam.rpc.request("ping")) {
+        .Ok(resp) => if resp.ok {
+            if open_ui {
+                let _ = killcam.rpc.call(killcam.rpc.request("present"))
+            }
+            close_daemon(move d)
+            return 0
+        }
+        .Err(_) => ()
+    }
+    let signals = try { std.sys.Signals.open([std.sys.Signal.Term, std.sys.Signal.Int, std.sys.Signal.Quit, std.sys.Signal.Hup])? } catch { _ => { close_daemon(move d); return 1 } }
+    defer { std.sys.Signals.close(move signals) ?? () }
     ensure_dirs(d)
     let sock = killcam.rpc.socket_path()
     match killcam.rpc.ensure_socket_dir() {
@@ -14,7 +29,15 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
     let icon = killcam.platform.tray_icon_rgba()
     d.tray = killcam.platform.tray_start(icon, 22, 22)
     let input_fds = killcam.platform.open_input_devices()
+    if open_ui {
+        present_or_launch_ui(mut d, "")
+    }
     while !d.quit {
+        let signal: Option<std.sys.Signal> = try { std.sys.Signals.try_recv(signals)? } catch { _ => Option.None }
+        if signal is .Some(_) {
+            d.quit = true
+            break
+        }
         reap_ui(mut d)
         reap_saves(mut d)
         reap_uploads(mut d)
@@ -26,26 +49,7 @@ fn run_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.
         let tray_action = killcam.platform.tray_poll()
         if tray_action == 1 {
             let tray_token = killcam.platform.tray_take_activation_token()
-            reap_ui(mut d)
-            let now_ns = std.perf.now_ns()
-            let ui_active = d.ui_child is .Some
-                || (d.ui_seen_ns != 0u64 && now_ns >= d.ui_seen_ns && now_ns - d.ui_seen_ns < 5_000_000_000u64)
-            if ui_active {
-                d.present_seq += 1u64
-                d.activation_token = tray_token
-            } else {
-                match killcam.platform.launch_ui() {
-                    .Ok(child) => {
-                        let old = move d.ui_child
-                        match move old {
-                            .None => ()
-                            .Some(old_child) => std.sys.IoChild.abort(move old_child)
-                        }
-                        d.ui_child = .Some(move child)
-                    }
-                    .Err(_) => ()
-                }
-            }
+            present_or_launch_ui(mut d, tray_token)
         } else if tray_action == 2 {
             let _ = killcam.platform.tray_take_activation_token()
             let _ = trigger_save(mut d)
@@ -107,8 +111,12 @@ pub fn main() -> u8 {
     let is_share_worker = false
     let trim_job = ""
     let is_trim_worker = false
+    let open_ui = true
     provide { std.sys.Host } {
         let args = std.os.args()
+        if args.len() >= 1u64 && (args[0] == "--background" || args[0] == "--no-ui") {
+            open_ui = false
+        }
         if args.len() >= 2u64 && args[0] == "--save-clip" {
             save_job = args[1].clone()
             is_save_worker = true
@@ -138,6 +146,6 @@ pub fn main() -> u8 {
         }
     }
     provide { http.Client.Host, killcam.platform.Tray } {
-        run_daemon()
+        run_daemon(open_ui)
     }
 }

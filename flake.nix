@@ -18,7 +18,7 @@
       apps = forAll (system: pkgs: {
         default = {
           type = "app";
-          program = "${self.packages.${system}.default}/bin/killcam";
+          program = "${self.packages.${system}.default}/bin/killcamd";
         };
       });
 
