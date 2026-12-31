@@ -36,10 +36,16 @@ else
   tar -xzf "$tmp/$archive" -C flatpak-stage/toolchain
 fi
 
-cp "$(nix eval --raw nixpkgs#wgpu-native.dev.outPath)"/include/webgpu/*.h flatpak-stage/wgpu/include/
-cp "$(nix eval --raw nixpkgs#wgpu-native.outPath)"/lib/libwgpu_native.so flatpak-stage/wgpu/lib/
+nix_build() {
+  env -u LD_LIBRARY_PATH NIX_CONFIG='build-users-group =' \
+    nix --extra-experimental-features 'nix-command flakes' \
+    build --no-link --print-out-paths "$1"
+}
 
-clang_bin="$(nix eval --raw nixpkgs#llvmPackages.clang-unwrapped.outPath)/bin/clang"
+cp "$(nix_build nixpkgs#wgpu-native.dev)"/include/webgpu/*.h flatpak-stage/wgpu/include/
+cp "$(nix_build nixpkgs#wgpu-native)"/lib/libwgpu_native.so flatpak-stage/wgpu/lib/
+
+clang_bin="$(nix_build nixpkgs#llvmPackages.clang-unwrapped)/bin/clang"
 mkdir -p flatpak-stage/toolchain/bin
 cat > flatpak-stage/toolchain/bin/clang <<WRAP
 #!/bin/sh
